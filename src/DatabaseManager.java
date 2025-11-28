@@ -126,6 +126,44 @@ public class DatabaseManager {
         return null;
     }
 
+    // Get the security question for a user by email
+    public static String getSecurityQuestion(String email) {
+        String question = "";
+        String sql = "SELECT security_question FROM users WHERE email = ?";
+        try (Connection conn = getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+
+            stmt.setString(1, email);
+            ResultSet rs = stmt.executeQuery();
+            if (rs.next()) {
+                question = rs.getString("security_question");
+            }
+
+        } catch (SQLException e) {
+            System.err.println("❌ Error fetching security question: " + e.getMessage());
+        }
+        return question;
+    }
+
+    // Get the security answer for a user by email
+    public static String getSecurityAnswer(String email) {
+        String answer = "";
+        String sql = "SELECT security_answer FROM users WHERE email = ?";
+        try (Connection conn = getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+
+            stmt.setString(1, email);
+            ResultSet rs = stmt.executeQuery();
+            if (rs.next()) {
+                answer = rs.getString("security_answer");
+            }
+
+        } catch (SQLException e) {
+            System.err.println("❌ Error fetching security answer: " + e.getMessage());
+        }
+        return answer;
+    }
+
     // Delete a user (optional)
     public static boolean deleteUser(String username) {
         String sql = "DELETE FROM users WHERE username = ?";
