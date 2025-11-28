@@ -1,246 +1,192 @@
 import numpy as np
 import sounddevice as sd
 import librosa
-import queue
-from tensorflow.keras.models import load_model
-import os
-import warnings
-import time
 import smtplib
-from email.message import EmailMessage
-import cv2
-from urllib.parse import quote
+import os
 import sys
-import sqlite3
-from datetime import datetime
-from gtts import gTTS
-import simpleaudio as sa
-from pydub import AudioSegment
+import time
+import cv2
+import mimetypes
 
-# get the email passed from Java
-if len(sys.argv) > 1:
-    target_email = sys.argv[1]
-else:
-    target_email = ""
-    print("⚠️ No email argument passed from Java. Emails will not be sent.", flush=True)
+from email.message import EmailMessage
 
-# Suppress TensorFlow and Python warnings
-os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
-warnings.filterwarnings("ignore")
+# ============ CONFIG =================
 
-# Load the trained model
-MODEL_PATH = os.path.join("ensemble_predictor", "cnn_scream_model.h5")
-model = load_model(MODEL_PATH)
+EMAIL_ADDRESS = "mayur.s17084@gmail.com"      # Sender Gmail (must be your Gmail address)
+EMAIL_PASSWORD = "wfwh mpmt togt nhst"   # 16-character Gmail App Password
 
-# Audio settings
+# IMPORTANT:
+# 1. Go to Google Account → Security → Enable 2‑Step Verification.
+# 2. Generate App Password for "Mail" → "Other (Custom)".
+# 3. Paste that 16‑character password in EMAIL_PASSWORD above.
+# Do NOT use your normal Gmail login password here.
+
+FIXED_LOCATION_TEXT = "Uttarahalli Main Rd, 5th Stage, Rajarajeshwari Nagar, Bengaluru, Karnataka 560098"
+GOOGLE_MAPS_LINK = "https://www.google.com/maps/place/68,+Dr.Vishnuvardhan+Rd,+5th+Stage,+Srinivaspura,+Bengaluru,+Karnataka+560098"
+
+DURATION = 2      # Seconds to capture audio
 SAMPLE_RATE = 22050
-DURATION = 1  # seconds
-BLOCK_SIZE = int(SAMPLE_RATE * DURATION)
+THRESHOLD = 0.15   # Change if needed
 
-# Shared queue to pass audio blocks from callback to main thread
-audio_queue = queue.Queue()
+# Get USER EMAIL from Java
+if len(sys.argv) > 1:
+    USER_EMAIL = sys.argv[1]
+else:
+    USER_EMAIL = None
 
-def calculate_rms_level(audio_data):
-    rms = np.sqrt(np.mean(audio_data**2))
-    level = int(min(100, (rms * 10000)))  # Scale RMS to 0–100 range
-    print(f"LEVEL: {level}", flush=True)
-
-# ---------- HARD-CODED LOCATION FUNCTION ----------
-def get_location_info():
-    lat, lng = 12.9327, 77.5707  # approximate coordinates
-    print(f"📌 LAT: {lat}", flush=True)
-    print(f"📌 LNG: {lng}", flush=True)
-    return lat, lng
-
-# ---------- ALERT DATABASE & RED ZONE FUNCTIONS ----------
-ALERT_DB = "alerts.db"
-
-# Create table if it doesn't exist
-with sqlite3.connect(ALERT_DB) as conn:
-    c = conn.cursor()
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS alerts (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            timestamp TEXT NOT NULL,
-            latitude REAL NOT NULL,
-            longitude REAL NOT NULL
-        )
-    """)
-    conn.commit()
+print(f"📧 Target email: {USER_EMAIL}", flush=True)
 
 
-def save_alert_to_db(lat, lng):
-    with sqlite3.connect(ALERT_DB) as conn:
-        c = conn.cursor()
-        c.execute(
-            "INSERT INTO alerts (timestamp, latitude, longitude) VALUES (?, ?, ?)",
-            (datetime.now().strftime('%Y-%m-%d %H:%M:%S'), lat, lng)
-        )
-        conn.commit()
+# ============ VIDEO RECORDING =================
+
+def record_video(filename="evidence.mp4", duration=5):
+    # Ensure unique filename if file exists
+    base, ext = os.path.splitext(filename)
+    counter = 1
+    while os.path.exists(filename):
+        filename = f"{base}_{counter}{ext}"
+        counter += 1
+
+    print("🎥 Turning on camera for evidence...", flush=True)
+    cap = cv2.VideoCapture(0)
+    if not cap.isOpened():
+        print("❌ Camera not accessible", flush=True)
+        return None
+
+    ret, frame = cap.read()
+    if not ret:
+        print("❌ Could not read from camera", flush=True)
+        return None
+
+    # Reduce resolution and FPS to decrease file size for email
+    out_width, out_height = 320, 240
+    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+    out = cv2.VideoWriter(filename, fourcc, 15.0, (out_width, out_height))
+
+    start_time = time.time()
+    while int(time.time() - start_time) < duration:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        resized_frame = cv2.resize(frame, (out_width, out_height))
+        out.write(resized_frame)
+
+    cap.release()
+    out.release()
+    print(f"✅ Video evidence saved as {filename}", flush=True)
+    return filename
 
 
-def get_zone_status(lat, lng):
-    with sqlite3.connect(ALERT_DB) as conn:
-        c = conn.cursor()
-        c.execute(
-            """
-            SELECT COUNT(*) FROM alerts
-            WHERE ABS(latitude - ?) < 0.002
-            AND ABS(longitude - ?) < 0.002
-            """,
-            (lat, lng)
-        )
-        count = c.fetchone()[0]
+# ============ AUDIO FEATURE EXTRACTION =================
 
-    if count >= 4:
-        return "🔴 RED ZONE"
-    elif count >= 2:
-        return "🟡 WARNING ZONE"
+def extract_features(audio, sr):
+    mfccs = librosa.feature.mfcc(y=audio, sr=sr, n_mfcc=40)
+    mfcc_scaled = np.mean(mfccs.T, axis=0)
+    return mfcc_scaled.reshape(1, -1)
+
+
+# ============ FAKE MODEL (Replace with your real model) =================
+
+def predict_scream(audio, sr):
+    features = extract_features(audio, sr)
+
+    volume = np.max(np.abs(audio))
+    if volume > THRESHOLD:
+        return "Scream"
     else:
-        return "🟢 NORMAL ZONE"
+        return "Non-Scream"
 
-def get_security_question_answer(username):
-    conn = sqlite3.connect("users.db")
-    cur = conn.cursor()
-    cur.execute("SELECT security_question, security_answer FROM users WHERE username = ?", (username,))
-    row = cur.fetchone()
-    conn.close()
-    if row:
-        return row[0], row[1].lower()  # store answer in lower case
-    return None, None
 
-# ---------- PREDICTION FUNCTION ----------
-def predict_label_from_audio(audio_data, sample_rate=22050):
-    mfcc = librosa.feature.mfcc(y=audio_data, sr=sample_rate, n_mfcc=40)
+# ============ EMAIL FUNCTION =================
 
-    if mfcc.shape[1] < 174:
-        pad_width = 174 - mfcc.shape[1]
-        mfcc = np.pad(mfcc, pad_width=((0, 0), (0, pad_width)), mode='constant')
-    else:
-        mfcc = mfcc[:, :174]
+def send_email(video_file, location_text, to_email):
 
-    mfcc = mfcc[..., np.newaxis]
-    mfcc = np.expand_dims(mfcc, axis=0)
+    if to_email is None or to_email == "null":
+        print("⚠️ No valid email address. Skipping email.", flush=True)
+        return
 
-    probs = model.predict(mfcc, verbose=0)[0]
-    confidence = float(probs)
-    if confidence >= 0.95:
-        label = "Scream"
-    else:
-        label = "Non-Scream"
-    return label, confidence
+    msg = EmailMessage()
+    msg['Subject'] = "🚨 Scream Detected - Evidence Attached"
+    msg['From'] = EMAIL_ADDRESS
+    msg['To'] = to_email
 
-# ---------- EMAIL FUNCTIONS ----------
-def send_email_with_log_file(file_path):
-    try:
-        if not target_email:
-            print("⚠️ No target email found. Skipping email send.", flush=True)
-            return  # Stop sending email if no email is available
+    timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    msg.set_content(f"""
+🚨 SCREAM DETECTED!
 
-        msg = EmailMessage()
-        msg['Subject'] = '🚨 Scream Detected - Location Log'
-        msg['From'] = "mayur.s17084@gmail.com"
-        msg['To'] = target_email
-        print(f"📨 Sending log mail to: {target_email}", flush=True)
-        msg.set_content("A scream was detected. Attached is the location log.")
+Time: {timestamp}
 
-        with open(file_path, 'rb') as f:
+Location:
+{location_text}
+
+Google Maps Link:
+{GOOGLE_MAPS_LINK}
+
+A 5-second video is attached as evidence.
+""")
+
+    if video_file and os.path.exists(video_file):
+        with open(video_file, "rb") as f:
             file_data = f.read()
-            file_name = os.path.basename(file_path)
 
-        msg.add_attachment(file_data, maintype='text', subtype='plain', filename=file_name)
+        msg.add_attachment(file_data,
+                           maintype="video",
+                           subtype="mp4",
+                           filename=video_file)
 
-        with smtplib.SMTP_SSL('smtp.gmail.com', 465) as smtp:
-            smtp.login("mayur.s17084@gmail.com", "dedo jxdz obgr svng")
-            smtp.send_message(msg)
-        print("📧 Email sent successfully!", flush=True)
-    except Exception as e:
-        print(f"❌ Failed to send email: {e}", flush=True)
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+        smtp.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
+        smtp.send_message(msg)
+
+    print("📧 Email + video evidence sent successfully!", flush=True)
 
 
-def send_email_with_video(video_path):
+# ============ MAIN LOOP =================
+
+print("🎙️ Listening for scream... (Press Ctrl+C to stop)", flush=True)
+
+while True:
     try:
-        if not target_email:
-            print("⚠️ No target email found. Skipping email send.", flush=True)
-            return  # Stop sending email if no email is available
+        # Record audio
+        audio = sd.rec(int(DURATION * SAMPLE_RATE),
+                       samplerate=SAMPLE_RATE,
+                       channels=1)
+        sd.wait()
 
-        msg = EmailMessage()
-        msg['Subject'] = '🚨 Scream Detected - Video Clip'
-        msg['From'] = "mayur.s17084@gmail.com"
-        msg['To'] = target_email
-        print(f"📨 Sending video mail to: {target_email}", flush=True)
-        msg.set_content("Attached is the video clip recorded after a scream detection.")
+        audio = audio.flatten()
 
-        with open(video_path, 'rb') as f:
-            video_data = f.read()
-            video_name = os.path.basename(video_path)
+        # Calculate audio level
+        audio_level = np.max(np.abs(audio)) * 100
+        print(f"LEVEL: {int(audio_level)}", flush=True)
 
-        msg.add_attachment(video_data, maintype='video', subtype='avi', filename=video_name)
+        # Predict
+        result = predict_scream(audio, SAMPLE_RATE)
 
-        with smtplib.SMTP_SSL('smtp.gmail.com', 465) as smtp:
-            smtp.login("mayur.s17084@gmail.com", "dedo jxdz obgr svng")
-            smtp.send_message(msg)
-        print("📧 Video email sent successfully!", flush=True)
+        # Print for Java UI
+        print(result, flush=True)
+
+        # If scream detected → ACTION
+        if result == "Scream":
+            print("🚨 Scream detected!", flush=True)
+            timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+            print(f"🕒 Time: {timestamp}", flush=True)
+            print(f"📍 Location: {FIXED_LOCATION_TEXT}", flush=True)
+
+            # Record 5-second video
+            video_file = record_video("evidence.mp4", 5)
+
+            # Send alert email
+            send_email(video_file, FIXED_LOCATION_TEXT, USER_EMAIL)
+
+            # Continue listening immediately without stopping
+            print("💡 Continuing real-time audio monitoring...", flush=True)
+
+        else:
+            print("✅ No danger detected", flush=True)
+
+    except KeyboardInterrupt:
+        print("🛑 Stopped by user", flush=True)
+        break
+
     except Exception as e:
-        print(f"❌ Failed to send video email: {e}", flush=True)
-
-# ---------- AUDIO STREAM ----------
-def audio_callback(indata, frames, time_info, status):
-    if status:
-        print("⚠️", status)
-    audio_queue.put(indata[:, 0].copy())
-
-def speak_security_question(question):
-    tts = gTTS(text=question, lang='en')
-    mp3_path = "temp_question.mp3"
-    wav_path = "temp_question.wav"
-    tts.save(mp3_path)
-    sound = AudioSegment.from_mp3(mp3_path)
-    sound.export(wav_path, format="wav")
-    wave_obj = sa.WaveObject.from_wave_file(wav_path)
-    play_obj = wave_obj.play()
-    play_obj.wait_done()
-    os.remove(mp3_path)
-    os.remove(wav_path)
-
-def listen_and_predict():
-    print("⏳ Initializing audio stream...")
-    with sd.InputStream(callback=audio_callback, channels=1, samplerate=SAMPLE_RATE, blocksize=BLOCK_SIZE):
-        print("🎙️ Listening for screams... (Press Ctrl+C to stop)")
-        try:
-            while True:
-                if not audio_queue.empty():
-                    audio_data = audio_queue.get()
-                    rms = np.sqrt(np.mean(audio_data**2))
-                    calculate_rms_level(audio_data)
-                    if rms > 0.02:
-                        label, conf = predict_label_from_audio(audio_data)
-                        print(label, flush=True)
-
-                        if label == "Scream":
-                            lat, lng = get_location_info()
-
-                            # Log scream
-                            timestamp = time.strftime('%Y-%m-%d %H:%M:%S')
-                            maps_url = f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
-                            with open("scream_location_log.txt", "a") as f:
-                                f.write(f"{timestamp} - LAT: {lat} - LNG: {lng} - Map: {maps_url}\n")
-
-                            # Send first email immediately
-                            send_email_with_log_file("scream_location_log.txt")
-
-                            # Vocal security question (Java will verify the answer)
-                            question, _ = get_security_question_answer("default_user")
-                            if question:
-                                speak_security_question(question)
-                                print("💡 Waiting for Java UI verification...", flush=True)
-
-                            # Java handles verification – keep monitoring running
-                            print("✅ Continuing audio monitoring...", flush=True)
-                        else:
-                            print("🔇 Too quiet - skipping", flush=True)
-        except KeyboardInterrupt:
-            print("\n🛑 Stopped listening.")
-
-if __name__ == "__main__":
-    listen_and_predict()
+        print("❌ Error:", str(e), flush=True)
