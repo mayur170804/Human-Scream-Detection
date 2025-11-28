@@ -12,21 +12,30 @@ public class AudioMonitorScreen extends JFrame {
 
     private Process recordProcess;
     private Thread readingThread;
+
     private JLabel predictionLabel = new JLabel("Prediction: None");
-    private JLabel locationLabel = new JLabel("N/A");
+    private JLabel locationLabel = new JLabel("Location: N/A");
     private JLabel zoneLabel = new JLabel("Zone: N/A");
     private JLabel statusLabel = new JLabel("Status: Idle");
+
     private boolean isManualLogout = false;
+    private boolean isVerifying = false;
+
     private String userEmail = null;
-private static final String FIXED_LOCATION_NAME = "Uttarahalli Main Rd, 5th Stage, Rajarajeshwari Nagar, Bengaluru, Karnataka 560098";
-    private static final String FIXED_MAP_QUERY = "Uttarahalli Main Road, 5th Stage, Rajarajeshwari Nagar, Bengaluru";
+
+    private static final String FIXED_LOCATION_NAME =
+            "Uttarahalli Main Rd, 5th Stage, Rajarajeshwari Nagar, Bengaluru, Karnataka 560098";
+    private static final String FIXED_MAP_QUERY =
+            "Uttarahalli Main Road, 5th Stage, Rajarajeshwari Nagar, Bengaluru";
 
     public AudioMonitorScreen() {
+
         setTitle("Audio Recognition Dashboard");
         setSize(520, 430);
         setLocationRelativeTo(null);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
 
+        // Load user from session file
         try (BufferedReader br = new BufferedReader(new FileReader("session.txt"))) {
             String username = br.readLine();
             if (username != null && !username.equalsIgnoreCase("false")) {
@@ -37,6 +46,7 @@ private static final String FIXED_LOCATION_NAME = "Uttarahalli Main Rd, 5th Stag
             System.out.println("⚠️ Could not load user email: " + ex.getMessage());
         }
 
+        // When window closes
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent we) {
@@ -47,34 +57,34 @@ private static final String FIXED_LOCATION_NAME = "Uttarahalli Main Rd, 5th Stag
         });
 
         JPanel panel = new JPanel();
-        panel.setBackground(new Color(250, 250, 250)); // Very light background
+        panel.setBackground(new Color(250, 250, 250));
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
 
         JLabel title = new JLabel("🎧 Audio Recognition Dashboard");
         title.setAlignmentX(Component.CENTER_ALIGNMENT);
         title.setFont(new Font("Segoe UI", Font.BOLD, 24));
         title.setBorder(BorderFactory.createEmptyBorder(20, 0, 30, 0));
-        title.setForeground(new Color(50, 50, 50)); // Dark gray text
+        title.setForeground(new Color(50, 50, 50));
         panel.add(title);
 
-        predictionLabel.setFont(new Font("Segoe UI", Font.PLAIN, 16));
+        predictionLabel.setFont(new Font("Segoe UI", Font.BOLD, 16));
         predictionLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
-        panel.add(Box.createRigidArea(new Dimension(0, 10)));
         panel.add(predictionLabel);
+
+        panel.add(Box.createRigidArea(new Dimension(0, 10)));
+
         locationLabel.setFont(new Font("Segoe UI", Font.PLAIN, 14));
         locationLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
-        locationLabel.setText("N/A");
-        panel.add(Box.createRigidArea(new Dimension(0, 0)));
         panel.add(locationLabel);
+
+        panel.add(Box.createRigidArea(new Dimension(0, 5)));
 
         zoneLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
         zoneLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
-        zoneLabel.setText("Zone: N/A");
         zoneLabel.setForeground(Color.DARK_GRAY);
-        panel.add(Box.createRigidArea(new Dimension(0, 5)));
         panel.add(zoneLabel);
 
-        JButton openMapButton = createStyledButton("Open in Google Maps", new Color(33, 150, 243)); // Blue
+        JButton openMapButton = createStyledButton("Open in Google Maps", new Color(33, 150, 243));
         openMapButton.setAlignmentX(Component.CENTER_ALIGNMENT);
         openMapButton.setEnabled(false);
         panel.add(Box.createRigidArea(new Dimension(0, 10)));
@@ -85,128 +95,160 @@ private static final String FIXED_LOCATION_NAME = "Uttarahalli Main Rd, 5th Stag
         panel.add(Box.createRigidArea(new Dimension(0, 10)));
         panel.add(statusLabel);
 
-        JButton startButton = createStyledButton("Start Recognition", new Color(76, 175, 80));  // Green
-        JButton stopButton = createStyledButton("Stop Recognition", new Color(244, 67, 54));    // Red
-        JButton logoutButton = createStyledButton("Logout", new Color(120, 144, 156));          // Gray-blue
+        JButton startButton = createStyledButton("Start Recognition", new Color(76, 175, 80));
+        JButton stopButton = createStyledButton("Stop Recognition", new Color(244, 67, 54));
+        JButton logoutButton = createStyledButton("Logout", new Color(120, 144, 156));
 
-        // Action listeners
+        // ================== START ==================
         startButton.addActionListener(e -> {
             try {
                 ProcessBuilder pb = new ProcessBuilder(
-                        "/Users/mayur/IdeaProjects/projects/prediction/.venv/bin/python",
+                        "/Users/mayur/IdeaProjects/backup/.venv/bin/python",
                         "predict_audio.py",
-                        userEmail  // pass the email as an argument
+                        userEmail
                 );
-                pb.directory(new File("/Users/mayur/IdeaProjects/backup")); // Run predict_audio.py from backup folder
+
+                pb.directory(new File("/Users/mayur/IdeaProjects/backup"));
                 pb.redirectErrorStream(true);
                 recordProcess = pb.start();
+
                 System.out.println("🔊 Python process started: " + recordProcess.info());
+
                 SwingUtilities.invokeLater(() -> {
                     title.setText("🎙️ Listening...");
                     statusLabel.setText("Status: Listening...");
                     predictionLabel.setText("Prediction: None");
-                    locationLabel.setText("N/A");
+                    predictionLabel.setForeground(Color.DARK_GRAY);
+                    locationLabel.setText("Location: N/A");
                     zoneLabel.setText("Zone: N/A");
                     zoneLabel.setForeground(Color.DARK_GRAY);
                     openMapButton.setEnabled(false);
                 });
 
                 readingThread = new Thread(() -> {
-                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(recordProcess.getInputStream()))) {
+                    try (BufferedReader reader = new BufferedReader(
+                            new InputStreamReader(recordProcess.getInputStream()))) {
+
                         String outputLine;
                         while ((outputLine = reader.readLine()) != null) {
+
                             System.out.println("Python output: " + outputLine);
-                            try (BufferedWriter logWriter = new BufferedWriter(new FileWriter("AudioMonitorLog.txt", true))) {
-                                String timestamp = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date());
-                                logWriter.write(timestamp + " - " + outputLine);
-                                logWriter.newLine();
-                            } catch (IOException we) {
-                                we.printStackTrace();
-                            }
-                            final String lineCopy = outputLine;
-                            SwingUtilities.invokeLater(() -> {
-                                if (lineCopy.contains("🚨 Scream detected")) {
+                            final String lineCopy = outputLine.trim();
+
+                            // 🔴 SCREAM DETECTED
+                            if ((lineCopy.contains("🚨 Scream detected") || lineCopy.equalsIgnoreCase("Scream"))
+                                    && !isVerifying) {
+
+                                SwingUtilities.invokeLater(() -> {
+                                    isVerifying = true;
+
+                                    predictionLabel.setForeground(Color.RED);
                                     predictionLabel.setText("Prediction: Scream");
-                                    openMapButton.setEnabled(true);
-                                }
-                                else if (lineCopy.contains("📌 LAT") || lineCopy.contains("📌 LNG")) {
-                                    locationLabel.setText("📍 Location: " + FIXED_LOCATION_NAME);
-                                }
-                                else if (lineCopy.contains("🚧 ZONE STATUS")) {
-                                    if (lineCopy.contains("RED")) {
-                                        zoneLabel.setText("Zone: 🔴 RED ZONE");
-                                        zoneLabel.setForeground(Color.RED);
+
+                                    if (userEmail != null) {
+                                        String question = DatabaseManager.getSecurityQuestion(userEmail);
+                                        String correctAnswer = DatabaseManager.getSecurityAnswer(userEmail);
+
+                                        boolean verified = verifySecurityQuestion(question, correctAnswer);
+
+                                        if (verified) {
+                                            System.out.println("✅ User verified successfully in Java UI");
+                                            openMapButton.setEnabled(true);
+                                            zoneLabel.setText("Zone: 🔴 RED ZONE");
+                                            zoneLabel.setForeground(Color.RED);
+                                        } else {
+                                            System.out.println("❌ User verification failed in Java UI");
+                                            predictionLabel.setForeground(new Color(0, 128, 0));
+                                            predictionLabel.setText("Prediction: Non-Scream");
+                                            zoneLabel.setText("Zone: 🟢 NORMAL ZONE");
+                                            zoneLabel.setForeground(Color.BLACK);
+
+                                            JOptionPane.showMessageDialog(
+                                                    AudioMonitorScreen.this,
+                                                    "❌ Security verification failed. Alert not sent."
+                                            );
+                                        }
                                     }
-                                    else if (lineCopy.contains("WARNING")) {
-                                        zoneLabel.setText("Zone: 🟡 WARNING ZONE");
-                                        zoneLabel.setForeground(new Color(255, 140, 0)); // orange
-                                    }
-                                    else {
-                                        zoneLabel.setText("Zone: 🟢 NORMAL ZONE");
-                                        zoneLabel.setForeground(new Color(0, 128, 0)); // green
-                                    }
-                                }
-                                else if (lineCopy.toLowerCase().contains("non-scream")) {
+
+                                    isVerifying = false;
+                                });
+                            }
+
+                            // 📍 LOCATION
+                            else if (lineCopy.contains("📌 LAT") || lineCopy.contains("📌 LNG") || lineCopy.contains("📍")) {
+                                SwingUtilities.invokeLater(() ->
+                                        locationLabel.setText("📍 Location: " + FIXED_LOCATION_NAME)
+                                );
+                            }
+
+                            // ✅ NON-SCREAM
+                            else if (lineCopy.equalsIgnoreCase("Non-Scream")
+                                    || lineCopy.toLowerCase().contains("non-scream")) {
+                                SwingUtilities.invokeLater(() -> {
+                                    predictionLabel.setForeground(new Color(0, 128, 0));
                                     predictionLabel.setText("Prediction: Non-Scream");
-                                }
-                            });
+                                });
+                            }
                         }
-                    } catch (IOException ex) {
+                    } catch (Exception ex) {
                         ex.printStackTrace();
                     }
                 });
-                readingThread.start();
 
-                SwingUtilities.invokeLater(() ->
-                    JOptionPane.showMessageDialog(this, "🎙️ Real-time recognition started...")
-                );
+                readingThread.start();
+                JOptionPane.showMessageDialog(this, "🎙️ Real-time recognition started...");
+
             } catch (Exception ex) {
                 ex.printStackTrace();
                 JOptionPane.showMessageDialog(this, "❌ Failed to start recognition: " + ex.getMessage());
             }
         });
+
+        // ================== STOP ==================
         stopButton.addActionListener(e -> {
             try {
                 if (recordProcess != null && recordProcess.isAlive()) {
-                    System.out.println("🛑 Terminating Python process...");
                     recordProcess.destroy();
                     recordProcess.waitFor();
-                    recordProcess = null;
-                    if (readingThread != null && readingThread.isAlive()) {
+
+                    if (readingThread != null) {
                         readingThread.interrupt();
                     }
-                    readingThread = null;
+
                     predictionLabel.setText("Prediction: None");
-                    locationLabel.setText("N/A");
+                    locationLabel.setText("Location: N/A");
                     zoneLabel.setText("Zone: N/A");
                     zoneLabel.setForeground(Color.DARK_GRAY);
                     openMapButton.setEnabled(false);
+
+                    title.setText("🎧 Audio Recognition Dashboard");
+                    statusLabel.setText("Status: Stopped");
+
                     JOptionPane.showMessageDialog(this, "🛑 Recognition stopped.");
-                    SwingUtilities.invokeLater(() -> {
-                        title.setText("🎧 Audio Recognition Dashboard");
-                        statusLabel.setText("Status: Stopped");
-                    });
-                } else {
-                    JOptionPane.showMessageDialog(this, "⚠️ No recognition is running.");
                 }
             } catch (Exception ex) {
                 ex.printStackTrace();
-                JOptionPane.showMessageDialog(this, "❌ Failed to stop recognition: " + ex.getMessage());
             }
         });
+
+        // ================== LOGOUT ==================
         logoutButton.addActionListener(e -> {
-            int confirm = JOptionPane.showConfirmDialog(this, "Are you sure you want to logout?", "Logout", JOptionPane.YES_NO_OPTION);
+            int confirm = JOptionPane.showConfirmDialog(
+                    this, "Are you sure you want to logout?", "Logout", JOptionPane.YES_NO_OPTION
+            );
+
             if (confirm == JOptionPane.YES_OPTION) {
                 isManualLogout = true;
                 dispose();
                 try (BufferedWriter writer = new BufferedWriter(new FileWriter("session.txt"))) {
                     writer.write("false");
-                } catch (IOException ioException) {
-                    ioException.printStackTrace();
+                } catch (IOException ex) {
+                    ex.printStackTrace();
                 }
             }
         });
 
+        // ================== MAP ==================
         openMapButton.addActionListener(e -> {
             try {
                 String encodedLocation = URLEncoder.encode(FIXED_MAP_QUERY, StandardCharsets.UTF_8.toString());
@@ -214,11 +256,9 @@ private static final String FIXED_LOCATION_NAME = "Uttarahalli Main Rd, 5th Stag
                 Desktop.getDesktop().browse(uri);
             } catch (Exception ex) {
                 ex.printStackTrace();
-                JOptionPane.showMessageDialog(this, "❌ Failed to open Google Maps: " + ex.getMessage());
             }
         });
 
-        // Add buttons with spacing
         panel.add(startButton);
         panel.add(Box.createRigidArea(new Dimension(0, 15)));
         panel.add(stopButton);
@@ -230,16 +270,7 @@ private static final String FIXED_LOCATION_NAME = "Uttarahalli Main Rd, 5th Stag
     }
 
     private JButton createStyledButton(String text, Color bgColor) {
-        JButton button = new JButton(text) {
-            @Override
-            protected void paintComponent(Graphics g) {
-                super.paintComponent(g);
-                // Optional shimmer/shine effect (fake ripple)
-                Graphics2D g2 = (Graphics2D) g;
-                g2.setColor(new Color(255, 255, 255, 40));
-                g2.fillRoundRect(0, 0, getWidth(), getHeight() / 2, 20, 20);
-            }
-        };
+        JButton button = new JButton(text);
 
         button.setAlignmentX(Component.CENTER_ALIGNMENT);
         button.setFocusPainted(false);
@@ -249,32 +280,26 @@ private static final String FIXED_LOCATION_NAME = "Uttarahalli Main Rd, 5th Stag
         button.setFont(new Font("Segoe UI", Font.BOLD, 16));
         button.setPreferredSize(new Dimension(280, 45));
         button.setMaximumSize(new Dimension(280, 45));
-        button.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(bgColor.darker(), 1, true),
-                BorderFactory.createEmptyBorder(10, 20, 10, 20)
-        ));
+        button.setBorder(BorderFactory.createEmptyBorder(10, 20, 10, 20));
         button.setOpaque(true);
-
-        // Hover effects
-        button.addMouseListener(new MouseAdapter() {
-            public void mouseEntered(MouseEvent evt) {
-                button.setBackground(bgColor.darker());
-                button.setForeground(Color.WHITE);
-            }
-
-            public void mouseExited(MouseEvent evt) {
-                button.setBackground(bgColor);
-                button.setForeground(Color.WHITE);
-            }
-        });
 
         return button;
     }
 
+    public boolean verifySecurityQuestion(String question, String correctAnswer) {
+
+        String userAnswer = JOptionPane.showInputDialog(
+                this,
+                "Security Question:\n" + question,
+                "Verify User",
+                JOptionPane.QUESTION_MESSAGE
+        );
+
+        if (userAnswer == null) return false;
+        return userAnswer.trim().equalsIgnoreCase(correctAnswer.trim());
+    }
+
     public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> {
-            AudioMonitorScreen screen = new AudioMonitorScreen();
-            screen.setVisible(true);
-        });
+        SwingUtilities.invokeLater(AudioMonitorScreen::new);
     }
 }

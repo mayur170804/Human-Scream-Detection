@@ -13,11 +13,9 @@ from urllib.parse import quote
 import sys
 import sqlite3
 from datetime import datetime
-
-# For voice verification
 from gtts import gTTS
-import playsound
-import speech_recognition as sr
+import simpleaudio as sa
+from pydub import AudioSegment
 
 # get the email passed from Java
 if len(sys.argv) > 1:
@@ -100,31 +98,6 @@ def get_zone_status(lat, lng):
         return "🟡 WARNING ZONE"
     else:
         return "🟢 NORMAL ZONE"
-
-# Speak a text message
-def speak(text):
-    tts = gTTS(text=text, lang='en')
-    filename = "question.mp3"
-    tts.save(filename)
-    playsound.playsound(filename)
-    os.remove(filename)
-
-# Listen for the user's spoken answer
-def listen_answer(timeout=10):
-    r = sr.Recognizer()
-    with sr.Microphone() as source:
-        print("🎤 Listening for answer...")
-        audio = r.listen(source, timeout=timeout)
-    try:
-        text = r.recognize_google(audio)
-        print("User said:", text)
-        return text.strip().lower()
-    except sr.UnknownValueError:
-        print("Could not understand audio")
-        return ""
-    except sr.RequestError as e:
-        print("STT request failed:", e)
-        return ""
 
 def get_security_question_answer(username):
     conn = sqlite3.connect("users.db")
@@ -217,6 +190,19 @@ def audio_callback(indata, frames, time_info, status):
         print("⚠️", status)
     audio_queue.put(indata[:, 0].copy())
 
+def speak_security_question(question):
+    tts = gTTS(text=question, lang='en')
+    mp3_path = "temp_question.mp3"
+    wav_path = "temp_question.wav"
+    tts.save(mp3_path)
+    sound = AudioSegment.from_mp3(mp3_path)
+    sound.export(wav_path, format="wav")
+    wave_obj = sa.WaveObject.from_wave_file(wav_path)
+    play_obj = wave_obj.play()
+    play_obj.wait_done()
+    os.remove(mp3_path)
+    os.remove(wav_path)
+
 def listen_and_predict():
     print("⏳ Initializing audio stream...")
     with sd.InputStream(callback=audio_callback, channels=1, samplerate=SAMPLE_RATE, blocksize=BLOCK_SIZE):
@@ -233,39 +219,26 @@ def listen_and_predict():
 
                         if label == "Scream":
                             lat, lng = get_location_info()
-                            # Perform voice-based verification
-                            # Replace target_email or session username as needed
-                            username = target_email.split('@')[0] if target_email else "default_user"
-                            question, correct_answer = get_security_question_answer(username)
-                            if question and correct_answer:
-                                speak(f"Security question: {question}")
-                                user_answer = listen_answer()
-                                if user_answer == correct_answer:
-                                    print("✅ Verification passed", flush=True)
-                                else:
-                                    print("❌ Verification failed, alert not sent", flush=True)
-                                    continue  # skip sending alert if verification fails
 
-                            # Save to alerts database
-                            save_alert_to_db(lat, lng)
-
-                            # Get zone status
-                            zone_status = get_zone_status(lat, lng)
-                            print(f"🚧 ZONE STATUS: {zone_status}", flush=True)
-
-                            print(f"🚨 Scream detected at {time.strftime('%H:%M:%S')}!")
-                            print(f"📌 LAT: {lat}", flush=True)
-                            print(f"📌 LNG: {lng}", flush=True)
-
-                            # Log the timestamp, zone status, lat, lng, and Google Maps URL to a text file
+                            # Log scream
                             timestamp = time.strftime('%Y-%m-%d %H:%M:%S')
                             maps_url = f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
                             with open("scream_location_log.txt", "a") as f:
-                                f.write(f"{timestamp} - {zone_status} - LAT: {lat} - LNG: {lng} - Map: {maps_url}\n")
+                                f.write(f"{timestamp} - LAT: {lat} - LNG: {lng} - Map: {maps_url}\n")
 
+                            # Send first email immediately
                             send_email_with_log_file("scream_location_log.txt")
-                    else:
-                        print("🔇 Too quiet - skipping", flush=True)
+
+                            # Vocal security question (Java will verify the answer)
+                            question, _ = get_security_question_answer("default_user")
+                            if question:
+                                speak_security_question(question)
+                                print("💡 Waiting for Java UI verification...", flush=True)
+
+                            # Java handles verification – keep monitoring running
+                            print("✅ Continuing audio monitoring...", flush=True)
+                        else:
+                            print("🔇 Too quiet - skipping", flush=True)
         except KeyboardInterrupt:
             print("\n🛑 Stopped listening.")
 
