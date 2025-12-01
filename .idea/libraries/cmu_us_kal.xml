@@ -1,0 +1,9 @@
+<component name="libraryTable">
+  <library name="cmu_us_kal">
+    <CLASSES>
+      <root url="jar://$USER_HOME$/Downloads/freetts-1/freetts-1.2/lib/cmu_us_kal.jar!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES />
+  </library>
+</component>

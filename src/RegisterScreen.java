@@ -2,6 +2,10 @@ import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.*;
+import java.io.*;
+import javax.sound.sampled.*;
+import com.sun.speech.freetts.Voice;
+import com.sun.speech.freetts.VoiceManager;
 
 public class RegisterScreen extends JFrame {
 
@@ -11,6 +15,7 @@ public class RegisterScreen extends JFrame {
     private JLabel strengthLabel;
     private JComboBox<String> securityQuestionCombo;
     private JTextField securityAnswerField;
+    private String generatedVoiceEmbedding = null;
 
     public RegisterScreen() {
         setTitle("Register - Human Scream Detection");
@@ -18,27 +23,22 @@ public class RegisterScreen extends JFrame {
         setLocationRelativeTo(null);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
 
-        // Main panel
         JPanel mainPanel = new JPanel(new GridBagLayout());
         mainPanel.setBackground(Color.WHITE);
 
-        // Inner panel
         JPanel innerPanel = new JPanel();
         innerPanel.setLayout(new BoxLayout(innerPanel, BoxLayout.Y_AXIS));
         innerPanel.setBackground(Color.WHITE);
         innerPanel.setBorder(BorderFactory.createEmptyBorder(30, 40, 30, 40));
 
-        // Title
         JLabel title = new JLabel("📝 Create a New Account");
         title.setFont(new Font("Segoe UI", Font.BOLD, 22));
         title.setAlignmentX(Component.CENTER_ALIGNMENT);
         title.setBorder(BorderFactory.createEmptyBorder(0, 0, 20, 0));
 
-        // Username field
         JTextField usernameField = createStyledTextField("Username");
         JTextField emailField = createStyledTextField("Email");
 
-        // Security question combo box
         String[] questions = {
             "What is your favourite colour?",
             "What is your favourite food?",
@@ -47,16 +47,20 @@ public class RegisterScreen extends JFrame {
         securityQuestionCombo = new JComboBox<>(questions);
         securityQuestionCombo.setMaximumSize(new Dimension(400, 30));
         securityQuestionCombo.setAlignmentX(Component.CENTER_ALIGNMENT);
+
         innerPanel.add(Box.createRigidArea(new Dimension(0, 10)));
         innerPanel.add(new JLabel("Security Question:"));
         innerPanel.add(securityQuestionCombo);
 
-        // Security answer field
         securityAnswerField = createStyledTextField("Answer to security question");
         innerPanel.add(Box.createRigidArea(new Dimension(0, 5)));
         innerPanel.add(securityAnswerField);
 
-        // Password fields with eye icon
+        JButton recordVoiceButton = createStyledButton("🎤 Record Voice Answer", new Color(255, 87, 34));
+        recordVoiceButton.addActionListener(ev -> recordVoiceAndGenerateEmbedding(usernameField));
+        innerPanel.add(Box.createRigidArea(new Dimension(0, 10)));
+        innerPanel.add(recordVoiceButton);
+
         passwordField = createStyledPasswordField();
         JButton passwordToggle = createEyeButton(passwordField);
         JPanel passwordPanel = createPasswordPanel(passwordField, passwordToggle, "Password");
@@ -65,7 +69,6 @@ public class RegisterScreen extends JFrame {
         JButton confirmToggle = createEyeButton(confirmPasswordField);
         JPanel confirmPanel = createPasswordPanel(confirmPasswordField, confirmToggle, "Confirm Password");
 
-        // Strength meter
         strengthLabel = new JLabel("Password Strength:");
         strengthLabel.setFont(new Font("Segoe UI", Font.PLAIN, 14));
         strengthLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -77,74 +80,21 @@ public class RegisterScreen extends JFrame {
         strengthBar.setMaximumSize(new Dimension(300, 20));
 
         passwordField.getDocument().addDocumentListener(new DocumentListener() {
-            public void insertUpdate(DocumentEvent e) {
-                updatePasswordStrength(new String(passwordField.getPassword()));
-            }
-
-            public void removeUpdate(DocumentEvent e) {
-                updatePasswordStrength(new String(passwordField.getPassword()));
-            }
-
-            public void changedUpdate(DocumentEvent e) {
-                updatePasswordStrength(new String(passwordField.getPassword()));
-            }
+            public void insertUpdate(DocumentEvent e) { updatePasswordStrength(new String(passwordField.getPassword())); }
+            public void removeUpdate(DocumentEvent e) { updatePasswordStrength(new String(passwordField.getPassword())); }
+            public void changedUpdate(DocumentEvent e) { updatePasswordStrength(new String(passwordField.getPassword())); }
         });
 
-        // Buttons
         JButton registerButton = createStyledButton("Register", new Color(76, 175, 80));
         JButton backButton = createStyledButton("← Back to Login", new Color(33, 150, 243));
 
-        registerButton.addActionListener(e -> {
-            String username = usernameField.getText().trim();
-            String email = emailField.getText().trim();
-            String securityQuestion = (String) securityQuestionCombo.getSelectedItem();
-            String securityAnswer = securityAnswerField.getText().trim();
-            String password = new String(passwordField.getPassword());
-            String confirmPassword = new String(confirmPasswordField.getPassword());
-
-            if (username.isEmpty() || password.isEmpty() || confirmPassword.isEmpty()) {
-                JOptionPane.showMessageDialog(this, "⚠️ Please fill in all fields.");
-                return;
-            }
-
-            if (securityAnswer.isEmpty()) {
-                JOptionPane.showMessageDialog(this, "⚠️ Please provide an answer for the security question.");
-                return;
-            }
-
-            if (email.isEmpty() || !email.contains("@") || !email.contains(".")) {
-                JOptionPane.showMessageDialog(this, "⚠️ Please enter a valid email address.");
-                return;
-            }
-
-            if (!password.equals(confirmPassword)) {
-                JOptionPane.showMessageDialog(this, "❗ Passwords do not match.");
-                return;
-            }
-
-            if (DatabaseManager.userExists(username)) {
-                JOptionPane.showMessageDialog(this, "❌ Username already exists. Choose another.");
-                return;
-            }
-
-            System.out.println("Registered alert email: " + email);
-
-            String hashedPassword = PasswordUtils.hashPassword(password);
-            if (DatabaseManager.addUser(username, hashedPassword, email, securityQuestion, securityAnswer)) {
-                JOptionPane.showMessageDialog(this, "✅ Registration successful. Please login.");
-                dispose();
-                new LoginScreen();
-            } else {
-                JOptionPane.showMessageDialog(this, "❌ Error occurred during registration.");
-            }
-        });
+        registerButton.addActionListener(e -> handleRegister(usernameField, emailField));
 
         backButton.addActionListener(e -> {
             dispose();
             new LoginScreen();
         });
 
-        // Layout
         innerPanel.add(title);
         innerPanel.add(usernameField);
         innerPanel.add(emailField);
@@ -161,6 +111,115 @@ public class RegisterScreen extends JFrame {
         mainPanel.add(innerPanel);
         add(mainPanel);
         setVisible(true);
+    }
+
+    private void recordVoiceAndGenerateEmbedding(JTextField usernameField) {
+        speakText("Please hold your mic and speak your answer clearly.");
+        JOptionPane.showMessageDialog(this, "🎤 Please hold your mic and speak your answer clearly.");
+        try {
+            AudioFormat format = new AudioFormat(16000, 16, 1, true, false);
+            DataLine.Info info = new DataLine.Info(TargetDataLine.class, format);
+            if (!AudioSystem.isLineSupported(info)) {
+                JOptionPane.showMessageDialog(this, "Microphone not supported.");
+                return;
+            }
+
+            TargetDataLine microphone = (TargetDataLine) AudioSystem.getLine(info);
+            microphone.open(format);
+            microphone.start();
+
+            File wavFile = new File("voice_answer.wav");
+            AudioInputStream audioStream = new AudioInputStream(microphone);
+
+            Thread recorderThread = new Thread(() -> {
+                try {
+                    AudioSystem.write(audioStream, AudioFileFormat.Type.WAVE, wavFile);
+                } catch (Exception ex) {
+                    ex.printStackTrace();
+                }
+            });
+            recorderThread.start();
+
+            Thread.sleep(3000);
+            microphone.stop();
+            microphone.close();
+            recorderThread.join();
+
+            JOptionPane.showMessageDialog(this, "Voice answer saved successfully!");
+
+            ProcessBuilder pb = new ProcessBuilder("python", "/Users/mayur/IdeaProjects/backup/generate_embedding.py", "voice_answer.wav");
+            pb.redirectErrorStream(true);
+            Process process = pb.start();
+            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+            StringBuilder output = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                output.append(line);
+            }
+            process.waitFor();
+            generatedVoiceEmbedding = output.toString();
+            System.out.println("Generated Embedding: " + generatedVoiceEmbedding);
+            JOptionPane.showMessageDialog(this, "Voice embedding generated successfully!");
+
+            String username = usernameField.getText().trim();
+            if (generatedVoiceEmbedding != null && !username.isEmpty()) {
+                DatabaseManager.updateVoiceEmbedding(username, generatedVoiceEmbedding);
+            }
+
+        } catch (Exception ex) {
+            ex.printStackTrace();
+            JOptionPane.showMessageDialog(this, "Error during voice recording or embedding generation.");
+        }
+    }
+
+    private void handleRegister(JTextField usernameField, JTextField emailField) {
+        String username = usernameField.getText().trim();
+        String email = emailField.getText().trim();
+        String securityQuestion = (String) securityQuestionCombo.getSelectedItem();
+        String securityAnswer = securityAnswerField.getText().trim();
+        String password = new String(passwordField.getPassword());
+        String confirmPassword = new String(confirmPasswordField.getPassword());
+
+        if (username.isEmpty() || password.isEmpty() || confirmPassword.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "⚠️ Please fill in all fields.");
+            return;
+        }
+
+        if (securityAnswer.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "⚠️ Please provide an answer for the security question.");
+            return;
+        }
+
+        if (email.isEmpty() || !email.contains("@") || !email.contains(".")) {
+            JOptionPane.showMessageDialog(this, "⚠️ Please enter a valid email address.");
+            return;
+        }
+
+        if (!password.equals(confirmPassword)) {
+            JOptionPane.showMessageDialog(this, "❗ Passwords do not match.");
+            return;
+        }
+
+        if (DatabaseManager.userExists(username)) {
+            JOptionPane.showMessageDialog(this, "❌ Username already exists. Choose another.");
+            return;
+        }
+
+        String hashedPassword = PasswordUtils.hashPassword(password);
+        if (DatabaseManager.addUser(username, hashedPassword, email, securityQuestion, securityAnswer, generatedVoiceEmbedding)) {
+            JOptionPane.showMessageDialog(this, "✅ Registration successful. Please login.");
+            dispose();
+            new LoginScreen();
+        } else {
+            JOptionPane.showMessageDialog(this, "❌ Error occurred during registration.");
+        }
+    }
+
+    private void speakText(String text) {
+        System.setProperty("freetts.voices","com.sun.speech.freetts.en.us.cmu_us_kal.KevinVoiceDirectory");
+        VoiceManager vm = VoiceManager.getInstance();
+        Voice voice = vm.getVoice("kevin16");
+        if (voice != null) { voice.allocate(); voice.speak(text); voice.deallocate(); }
     }
 
     private JTextField createStyledTextField(String placeholder) {
@@ -186,10 +245,8 @@ public class RegisterScreen extends JFrame {
         panel.setMaximumSize(new Dimension(300, 45));
         panel.setBorder(BorderFactory.createTitledBorder(title));
         panel.setBackground(Color.WHITE);
-
         passwordField.setPreferredSize(new Dimension(260, 30));
         passwordField.setMaximumSize(new Dimension(260, 30));
-
         panel.add(passwordField);
         panel.add(Box.createRigidArea(new Dimension(5, 0)));
         panel.add(eyeButton);
@@ -204,15 +261,10 @@ public class RegisterScreen extends JFrame {
         button.setBackground(Color.WHITE);
         button.setBorderPainted(false);
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-
         button.addActionListener(e -> {
-            if (targetField.getEchoChar() == (char) 0) {
-                targetField.setEchoChar('•');
-            } else {
-                targetField.setEchoChar((char) 0);
-            }
+            if (targetField.getEchoChar() == (char) 0) targetField.setEchoChar('•');
+            else targetField.setEchoChar((char) 0);
         });
-
         return button;
     }
 
@@ -228,17 +280,10 @@ public class RegisterScreen extends JFrame {
         button.setMaximumSize(new Dimension(300, 45));
         button.setOpaque(true);
         button.setBorderPainted(false);
-
         button.addMouseListener(new java.awt.event.MouseAdapter() {
-            public void mouseEntered(java.awt.event.MouseEvent evt) {
-                button.setBackground(bgColor.darker());
-            }
-
-            public void mouseExited(java.awt.event.MouseEvent evt) {
-                button.setBackground(bgColor);
-            }
+            public void mouseEntered(java.awt.event.MouseEvent evt) { button.setBackground(bgColor.darker()); }
+            public void mouseExited(java.awt.event.MouseEvent evt) { button.setBackground(bgColor); }
         });
-
         return button;
     }
 
@@ -249,19 +294,10 @@ public class RegisterScreen extends JFrame {
         if (password.matches(".*[A-Z].*")) strength += 20;
         if (password.matches(".*\\d.*")) strength += 20;
         if (password.matches(".*[!@#$%^&*(),.?\":{}|<>].*")) strength += 20;
-
         strengthBar.setValue(strength);
-
-        if (strength < 40) {
-            strengthBar.setForeground(Color.RED);
-            strengthBar.setString("Weak");
-        } else if (strength < 80) {
-            strengthBar.setForeground(Color.ORANGE);
-            strengthBar.setString("Medium");
-        } else {
-            strengthBar.setForeground(new Color(0, 128, 0)); // Dark Green
-            strengthBar.setString("Strong");
-        }
+        if (strength < 40) { strengthBar.setForeground(Color.RED); strengthBar.setString("Weak"); }
+        else if (strength < 80) { strengthBar.setForeground(Color.ORANGE); strengthBar.setString("Medium"); }
+        else { strengthBar.setForeground(new Color(0, 128, 0)); strengthBar.setString("Strong"); }
     }
 
     public static void main(String[] args) {

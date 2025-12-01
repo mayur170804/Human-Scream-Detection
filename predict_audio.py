@@ -26,13 +26,19 @@ GOOGLE_MAPS_LINK = "https://www.google.com/maps/place/68,+Dr.Vishnuvardhan+Rd,+5
 
 DURATION = 2      # Seconds to capture audio
 SAMPLE_RATE = 22050
-THRESHOLD = 0.15   # Change if needed
+THRESHOLD = 0.3   # Change if needed
 
 # Get USER EMAIL from Java
 if len(sys.argv) > 1:
     USER_EMAIL = sys.argv[1]
 else:
     USER_EMAIL = None
+
+if "--quick" in sys.argv:
+    location_text = sys.argv[2]
+    to_email = sys.argv[3]
+    send_quick_location_email(to_email, location_text)
+    sys.exit(0)
 
 print(f"📧 Target email: {USER_EMAIL}", flush=True)
 
@@ -139,6 +145,38 @@ A 5-second video is attached as evidence.
         smtp.send_message(msg)
 
     print("📧 Email + video evidence sent successfully!", flush=True)
+
+def send_quick_location_email(to_email, location_text):
+
+    if to_email is None or to_email == "null":
+        print("⚠️ No valid email address. Skipping quick alert.", flush=True)
+        return
+
+    msg = EmailMessage()
+    msg['Subject'] = "⚠️ Scream Detected - Quick Location Alert"
+    msg['From'] = EMAIL_ADDRESS
+    msg['To'] = to_email
+
+    timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    msg.set_content(f"""
+⚠️ SCREAM DETECTED!
+
+Time: {timestamp}
+
+Location:
+{location_text}
+
+Google Maps Link:
+{GOOGLE_MAPS_LINK}
+
+*Video evidence will be sent once user voice is verified.*
+""")
+
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+        smtp.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
+        smtp.send_message(msg)
+
+    print("📧 Quick location email sent successfully!", flush=True)
 
 
 # ============ MAIN LOOP =================
