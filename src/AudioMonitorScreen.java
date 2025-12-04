@@ -362,12 +362,26 @@ public class AudioMonitorScreen extends JFrame {
             String spokenAnswer = convertSpeechToText("verify_voice.wav");
             System.out.println("Spoken answer: " + spokenAnswer);
 
-            return spokenAnswer.trim().equalsIgnoreCase(storedAnswer.trim());
+            // Use normalized and fuzzy matching
+            String normSpoken = normalize(spokenAnswer.trim());
+            String normStored = normalize(storedAnswer.trim());
+            // Allow fuzzy match: spoken answer contains stored answer
+            boolean match = normSpoken.contains(normStored) || normStored.contains(normSpoken);
+            System.out.println("Normalized spoken: " + normSpoken);
+            System.out.println("Normalized stored: " + normStored);
+            System.out.println("Fuzzy match: " + match);
+            return match;
 
         } catch (Exception ex) {
             ex.printStackTrace();
             return false;
         }
+    }
+
+    // Helper to normalize text: remove non-alphanumeric and lowercase
+    private String normalize(String text) {
+        if (text == null) return "";
+        return text.replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
     }
 
     // Speech-to-text conversion using Whisper (calls external Python script)
