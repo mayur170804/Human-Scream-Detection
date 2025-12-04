@@ -131,13 +131,28 @@ def send_email(video_file, location, to_email):
         print("⚠️ No email configured")
         return
 
-    msg = EmailMessage()
-    msg["Subject"] = "🚨 Scream Detected - Evidence Attached"
-    msg["From"] = EMAIL_ADDRESS
-    msg["To"] = to_email
+    print(f"📧 Preparing to send email to: {to_email}", flush=True)
 
-    msg.set_content(f"""
+    msg = EmailMessage()
+    # Quick alert (no video)
+    if not video_file:
+        msg["Subject"] = "🚨 Scream Detected - Location Alert"
+        msg.set_content(f"""
 🚨 SCREAM DETECTED!
+
+Location:
+{location}
+
+Google Maps:
+{GOOGLE_MAPS_LINK}
+
+Awaiting user verification before sending video evidence.
+""")
+    else:
+        # Full alert with video evidence
+        msg["Subject"] = "🚨 Verified Scream - Video Evidence Attached"
+        msg.set_content(f"""
+🚨 VERIFIED SCREAM ALERT!
 
 Location:
 {location}
@@ -156,9 +171,9 @@ Video evidence is attached.
         with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
             smtp.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
             smtp.send_message(msg)
-        print("📧 Email sent successfully!", flush=True)
+        print(f"📧 Email sent successfully to: {to_email}", flush=True)
     except Exception as e:
-        print("❌ Email error:", e)
+        print(f"❌ Email error while sending to {to_email}:", e)
         traceback.print_exc()
 
 # ------------------ MAIN LOOP ------------------
@@ -201,10 +216,14 @@ while True:
 
         if consecutive >= CONSECUTIVE_REQUIRED and avg_conf >= CONF_THRESHOLD:
             print("🚨 SCREAM CONFIRMED!", flush=True)
-            print("📍 Location:", FIXED_LOCATION_TEXT, flush=True)
+            print("📍 Sending QUICK LOCATION ALERT...", flush=True)
+            send_email(None, FIXED_LOCATION_TEXT, USER_EMAIL)
 
-            video_file = record_video("evidence.mp4", 5)
-            send_email(video_file, FIXED_LOCATION_TEXT, USER_EMAIL)
+            print("🔐 Waiting for security verification from Java...", flush=True)
+
+            # Create flag file for Java
+            with open("verify_required.flag", "w") as f:
+                f.write("1")
 
             history.clear()
             consecutive = 0

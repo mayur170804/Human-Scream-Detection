@@ -144,58 +144,74 @@ public class AudioMonitorScreen extends JFrame {
                             final String lineCopy = outputLine.trim();
 
                             // 🔴 SCREAM DETECTED
-                            if ((lineCopy.contains("🚨 Scream detected") || lineCopy.equalsIgnoreCase("Scream"))
+                            if ((lineCopy.contains("🚨 SCREAM CONFIRMED!") || lineCopy.equalsIgnoreCase("Scream"))
                                     && !isVerifying) {
-
+                                isVerifying = true;
+                                // Stage 1: Immediately update dashboard and show/send location
                                 SwingUtilities.invokeLater(() -> {
-                                    isVerifying = true;
-
                                     predictionLabel.setForeground(Color.RED);
-                                    predictionLabel.setText("Prediction: Scream");
-
+                                    predictionLabel.setText("Prediction: Scream detected");
+                                    locationLabel.setText("📍 Location: " + FIXED_LOCATION_NAME);
+                                    openMapButton.setEnabled(true);
+                                    zoneLabel.setText("Zone: 🔴 RED ZONE");
+                                    zoneLabel.setForeground(Color.RED);
+                                    statusLabel.setText("Status: Scream detected! Awaiting verification...");
+                                });
+                                // Stage 2: Prompt user with security question and verify spoken answer (blocking)
+                                new Thread(() -> {
+                                    boolean verificationResult = false;
                                     if (username != null && storedAnswer != null) {
                                         try {
-                                            // ✅ Perform security answer verification
-                                            boolean verified = verifySpokenAnswer();
-                                            if (verified) {
-                                                System.out.println("✅ Correct answer — sending alert...");
-                                                openMapButton.setEnabled(true);
-                                                zoneLabel.setText("Zone: 🔴 RED ZONE");
-                                                zoneLabel.setForeground(Color.RED);
-
-                                                // Launch Python full pipeline for video + location
-                                                ProcessBuilder pbFull = new ProcessBuilder(
-                                                        "python",
-                                                        "predict_audio.py",
-                                                        userEmail
-                                                );
-                                                pbFull.redirectErrorStream(true);
-                                                pbFull.start();
-
-                                            } else {
-                                                System.out.println("❌ Incorrect answer — no alert sent.");
-                                                predictionLabel.setForeground(new Color(0, 128, 0));
-                                                predictionLabel.setText("Prediction: Non-Scream");
-                                                zoneLabel.setText("Zone: 🟢 NORMAL ZONE");
-                                                zoneLabel.setForeground(Color.BLACK);
-
-                                                JOptionPane.showMessageDialog(
-                                                        AudioMonitorScreen.this,
-                                                        "❌ Security answer mismatch. No alert sent."
-                                                );
-                                            }
-
+                                            verificationResult = verifySpokenAnswer();
                                         } catch (Exception ex) {
                                             ex.printStackTrace();
-                                            JOptionPane.showMessageDialog(
-                                                    AudioMonitorScreen.this,
-                                                    "❌ Error during verification: " + ex.getMessage()
-                                            );
+                                            final String errMsg = ex.getMessage();
+                                            SwingUtilities.invokeLater(() -> {
+                                                statusLabel.setText("Status: Verification error.");
+                                                JOptionPane.showMessageDialog(
+                                                        AudioMonitorScreen.this,
+                                                        "❌ Error during verification: " + errMsg
+                                                );
+                                            });
                                         }
                                     }
-
+                                    if (verificationResult) {
+                                        System.out.println("✅ Correct answer — sending video alert...");
+                                        // Now send video + location (full alert)
+                                        try {
+                                            ProcessBuilder pbVideo = new ProcessBuilder(
+                                                    "python",
+                                                    "send_video_alert.py",
+                                                    userEmail
+                                            );
+                                            pbVideo.redirectErrorStream(true);
+                                            pbVideo.start();
+                                        } catch (Exception ex) {
+                                            ex.printStackTrace();
+                                        }
+                                        SwingUtilities.invokeLater(() -> {
+                                            statusLabel.setText("Status: Video alert sent.");
+                                            JOptionPane.showMessageDialog(
+                                                    AudioMonitorScreen.this,
+                                                    "✅ Security answer correct. Video alert sent."
+                                            );
+                                        });
+                                    } else {
+                                        System.out.println("❌ Incorrect answer — no video alert sent.");
+                                        SwingUtilities.invokeLater(() -> {
+                                            predictionLabel.setForeground(new Color(0, 128, 0));
+                                            predictionLabel.setText("Prediction: Scream verification failed");
+                                            zoneLabel.setText("Zone: 🟠 VERIFICATION FAILED");
+                                            zoneLabel.setForeground(new Color(255, 140, 0));
+                                            statusLabel.setText("Status: Verification failed. No video sent.");
+                                            JOptionPane.showMessageDialog(
+                                                    AudioMonitorScreen.this,
+                                                    "❌ Security answer mismatch. No video alert sent."
+                                            );
+                                        });
+                                    }
                                     isVerifying = false;
-                                });
+                                }).start();
                             }
 
                             // 📍 LOCATION
@@ -320,6 +336,18 @@ public class AudioMonitorScreen extends JFrame {
                 return false;
             }
 
+            // Display the stored security question before recording, and wait for user to click OK
+            String questionMsg = "🔒 Security Question:\n" + (storedQuestion != null ? storedQuestion : "N/A") +
+                    "\n\n🎤 Please speak your security answer after clicking OK. Recording will be for 5 seconds.";
+            try {
+                // Ensure dialog is shown on EDT and blocks until user clicks OK
+                SwingUtilities.invokeAndWait(() -> JOptionPane.showMessageDialog(this, questionMsg));
+            } catch (Exception e) {
+                e.printStackTrace();
+                JOptionPane.showMessageDialog(this, "❌ Error showing security question dialog: " + e.getMessage());
+                return false;
+            }
+
             TargetDataLine mic = (TargetDataLine) AudioSystem.getLine(info);
             mic.open(format);
             mic.start();
@@ -327,23 +355,36 @@ public class AudioMonitorScreen extends JFrame {
             File wavFile = new File("verify_voice.wav");
             AudioInputStream audioStream = new AudioInputStream(mic);
 
-            JOptionPane.showMessageDialog(this, "🎤 Please speak your security answer now...");
-
-            Thread t = new Thread(() -> {
-                try {
-                    AudioSystem.write(audioStream, AudioFileFormat.Type.WAVE, wavFile);
-                } catch (Exception e) { e.printStackTrace(); }
-            });
-            t.start();
-
-            Thread.sleep(3000);
+            // Record synchronously for 5 seconds
+            int recordTimeMs = 5000;
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            long end = System.currentTimeMillis() + recordTimeMs;
+            try {
+                while (System.currentTimeMillis() < end) {
+                    int numBytes = audioStream.read(buffer, 0, buffer.length);
+                    if (numBytes > 0) {
+                        baos.write(buffer, 0, numBytes);
+                    }
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
+                JOptionPane.showMessageDialog(this, "❌ Error during audio recording: " + e.getMessage());
+                mic.stop();
+                mic.close();
+                return false;
+            }
             mic.stop();
             mic.close();
-
+            // Write recorded bytes to WAV file
+            try (ByteArrayInputStream bais = new ByteArrayInputStream(baos.toByteArray())) {
+                AudioInputStream ais = new AudioInputStream(bais, format, baos.size() / format.getFrameSize());
+                AudioSystem.write(ais, AudioFileFormat.Type.WAVE, wavFile);
+            }
             return true;
-
         } catch (Exception ex) {
             ex.printStackTrace();
+            JOptionPane.showMessageDialog(this, "❌ Error during audio verification: " + ex.getMessage());
             return false;
         }
     }
