@@ -1,7 +1,8 @@
 import sys
 import json
-from speechbrain.inference import EncoderClassifier
+import numpy as np
 import torchaudio
+from speechbrain.inference import EncoderClassifier
 from scipy.spatial.distance import cosine
 
 def main():
@@ -12,26 +13,35 @@ def main():
     stored_embedding_json = sys.argv[1]
     audio_path = sys.argv[2]
 
-    # Load stored embedding
-    stored_embedding = json.loads(stored_embedding_json)
+    stored_embedding = np.array(json.loads(stored_embedding_json))
+    stored_embedding = stored_embedding / np.linalg.norm(stored_embedding)
 
-    # Load pre-trained speaker embedding model (ECAPA-TDNN)
     classifier = EncoderClassifier.from_hparams(
         source="speechbrain/spkrec-ecapa-voxceleb",
         savedir="pretrained_models/spkrec-ecapa-voxceleb",
-        run_opts={"device":"cpu"}
+        run_opts={"device": "cpu"}
     )
 
-    # Load verification audio
     signal, fs = torchaudio.load(audio_path)
 
+    # Convert to mono if stereo
+    if signal.shape[0] > 1:
+        signal = signal.mean(dim=0, keepdim=True)
+
+    # Resample if needed
+    if fs != 16000:
+        import torchaudio.transforms as T
+        resampler = T.Resample(orig_freq=fs, new_freq=16000)
+        signal = resampler(signal)
+
     # Extract embedding
-    embedding = classifier.encode_batch(signal).squeeze().tolist()
+    embedding = classifier.encode_batch(signal).squeeze().numpy()
+    embedding = embedding / np.linalg.norm(embedding)
 
-    # Compare embeddings using cosine similarity
     distance = cosine(stored_embedding, embedding)
-    THRESHOLD = 0.25  # adjust if needed based on testing
+    print(f"Cosine distance: {distance:.3f}")
 
+    THRESHOLD = 0.4  # adjust based on testing
     if distance < THRESHOLD:
         print("VERIFIED")
     else:

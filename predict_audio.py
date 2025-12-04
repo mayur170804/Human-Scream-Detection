@@ -6,225 +6,216 @@ import os
 import sys
 import time
 import cv2
-import mimetypes
-
+import traceback
+from collections import deque
+from tensorflow.keras.models import load_model
 from email.message import EmailMessage
 
-# ============ CONFIG =================
+# ------------------ CONFIG ------------------
+EMAIL_ADDRESS = "mayur.s17084@gmail.com"
+EMAIL_PASSWORD = "wfwh mpmt togt nhst"
 
-EMAIL_ADDRESS = "mayur.s17084@gmail.com"      # Sender Gmail (must be your Gmail address)
-EMAIL_PASSWORD = "wfwh mpmt togt nhst"   # 16-character Gmail App Password
+FIXED_LOCATION_TEXT = "Uttarahalli Main Rd, 5th Stage, Rajarajeshwari Nagar, Bengaluru"
+GOOGLE_MAPS_LINK = "https://www.google.com/maps/search/?api=1&query=Uttarahalli"
 
-# IMPORTANT:
-# 1. Go to Google Account → Security → Enable 2‑Step Verification.
-# 2. Generate App Password for "Mail" → "Other (Custom)".
-# 3. Paste that 16‑character password in EMAIL_PASSWORD above.
-# Do NOT use your normal Gmail login password here.
-
-FIXED_LOCATION_TEXT = "Uttarahalli Main Rd, 5th Stage, Rajarajeshwari Nagar, Bengaluru, Karnataka 560098"
-GOOGLE_MAPS_LINK = "https://www.google.com/maps/place/68,+Dr.Vishnuvardhan+Rd,+5th+Stage,+Srinivaspura,+Bengaluru,+Karnataka+560098"
-
-DURATION = 2      # Seconds to capture audio
+# AUDIO SETTINGS
+DURATION = 2
 SAMPLE_RATE = 22050
-THRESHOLD = 0.3   # Change if needed
+N_MFCC = 40
 
-# Get USER EMAIL from Java
-if len(sys.argv) > 1:
-    USER_EMAIL = sys.argv[1]
-else:
-    USER_EMAIL = None
+MIC_SENSITIVITY_THRESHOLD = 18     # IGNORE if level < 18
+CONF_THRESHOLD = 0.60              # CNN probability ≥ 0.60
+CONSECUTIVE_REQUIRED = 1           # 2 detections back-to-back
+MAX_HISTORY = 5
 
-if "--quick" in sys.argv:
-    location_text = sys.argv[2]
-    to_email = sys.argv[3]
-    send_quick_location_email(to_email, location_text)
-    sys.exit(0)
+MODEL_DIR = "ensemble_predictor"
+CNN_PATH = os.path.join(MODEL_DIR, "cnn_scream_model.h5")
 
-print(f"📧 Target email: {USER_EMAIL}", flush=True)
+# ------------------ LOAD CNN MODEL ------------------
+print("📥 Loading CNN model:", CNN_PATH, flush=True)
+try:
+    cnn_model = load_model(CNN_PATH)
+    print("✅ CNN loaded successfully!", flush=True)
+except Exception as e:
+    print("❌ CNN loading failed:", e)
+    traceback.print_exc()
+    sys.exit(1)
 
+# ------------------ MFCC FEATURE EXTRACTION ------------------
+def extract_mfcc(audio, sr, n_mfcc=40, expected_frames=174):
+    # Compute MFCC
+    mfcc = librosa.feature.mfcc(
+        y=audio,
+        sr=sr,
+        n_mfcc=n_mfcc,
+        hop_length=512,
+        n_fft=2048
+    )
 
-# ============ VIDEO RECORDING =================
+    # Normalize like training
+    mfcc = (mfcc - np.mean(mfcc)) / np.std(mfcc)
 
+    # Pad or trim to EXACT size used in training
+    current_frames = mfcc.shape[1]
+
+    if current_frames < expected_frames:
+        # pad at end
+        pad_len = expected_frames - current_frames
+        mfcc = np.pad(mfcc, ((0, 0), (0, pad_len)), mode="constant")
+    else:
+        # trim extra frames
+        mfcc = mfcc[:, :expected_frames]
+
+    # Final shape: (1, 40, 174, 1)
+    return mfcc.reshape(1, n_mfcc, expected_frames, 1)
+
+# ------------------ CNN PREDICTION ------------------
+def predict_scream_cnn(audio, sr):
+    try:
+        mfcc = extract_mfcc(audio, sr)
+
+        prediction = cnn_model.predict(mfcc)[0]
+
+        # CASE A: softmax (2-class)
+        if len(prediction) == 2:
+            conf_scream = float(prediction[1])
+            label = int(np.argmax(prediction))
+
+        # CASE B: sigmoid (single output)
+        else:
+            conf_scream = float(prediction[0])
+            label = 1 if conf_scream >= 0.5 else 0
+
+        print(f"[CNN] label={label} conf={conf_scream:.3f}", flush=True)
+        return label, conf_scream
+
+    except Exception as e:
+        print("❌ CNN prediction error:", e)
+        traceback.print_exc()
+        return 0, 0.0
+
+# ------------------ RECORD VIDEO ------------------
 def record_video(filename="evidence.mp4", duration=5):
-    # Ensure unique filename if file exists
+    print("🎥 Recording video...", flush=True)
+
     base, ext = os.path.splitext(filename)
     counter = 1
     while os.path.exists(filename):
         filename = f"{base}_{counter}{ext}"
         counter += 1
 
-    print("🎥 Turning on camera for evidence...", flush=True)
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
-        print("❌ Camera not accessible", flush=True)
+        print("❌ Camera not accessible")
         return None
 
-    ret, frame = cap.read()
-    if not ret:
-        print("❌ Could not read from camera", flush=True)
-        return None
+    out = cv2.VideoWriter(filename, cv2.VideoWriter_fourcc(*'mp4v'), 15, (320, 240))
+    start = time.time()
 
-    # Reduce resolution and FPS to decrease file size for email
-    out_width, out_height = 320, 240
-    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-    out = cv2.VideoWriter(filename, fourcc, 15.0, (out_width, out_height))
-
-    start_time = time.time()
-    while int(time.time() - start_time) < duration:
+    while time.time() - start < duration:
         ret, frame = cap.read()
         if not ret:
             break
-        resized_frame = cv2.resize(frame, (out_width, out_height))
-        out.write(resized_frame)
+        frame_small = cv2.resize(frame, (320, 240))
+        out.write(frame_small)
 
     cap.release()
     out.release()
-    print(f"✅ Video evidence saved as {filename}", flush=True)
+
+    print("🎥 Saved video:", filename, flush=True)
     return filename
 
-
-# ============ AUDIO FEATURE EXTRACTION =================
-
-def extract_features(audio, sr):
-    mfccs = librosa.feature.mfcc(y=audio, sr=sr, n_mfcc=40)
-    mfcc_scaled = np.mean(mfccs.T, axis=0)
-    return mfcc_scaled.reshape(1, -1)
-
-
-# ============ FAKE MODEL (Replace with your real model) =================
-
-def predict_scream(audio, sr):
-    features = extract_features(audio, sr)
-
-    volume = np.max(np.abs(audio))
-    if volume > THRESHOLD:
-        return "Scream"
-    else:
-        return "Non-Scream"
-
-
-# ============ EMAIL FUNCTION =================
-
-def send_email(video_file, location_text, to_email):
-
-    if to_email is None or to_email == "null":
-        print("⚠️ No valid email address. Skipping email.", flush=True)
+# ------------------ SEND EMAIL ------------------
+def send_email(video_file, location, to_email):
+    if not to_email:
+        print("⚠️ No email configured")
         return
 
     msg = EmailMessage()
-    msg['Subject'] = "🚨 Scream Detected - Evidence Attached"
-    msg['From'] = EMAIL_ADDRESS
-    msg['To'] = to_email
+    msg["Subject"] = "🚨 Scream Detected - Evidence Attached"
+    msg["From"] = EMAIL_ADDRESS
+    msg["To"] = to_email
 
-    timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
     msg.set_content(f"""
 🚨 SCREAM DETECTED!
 
-Time: {timestamp}
-
 Location:
-{location_text}
+{location}
 
-Google Maps Link:
+Google Maps:
 {GOOGLE_MAPS_LINK}
 
-A 5-second video is attached as evidence.
+Video evidence is attached.
 """)
 
     if video_file and os.path.exists(video_file):
         with open(video_file, "rb") as f:
-            file_data = f.read()
+            msg.add_attachment(f.read(), maintype="video", subtype="mp4", filename=video_file)
 
-        msg.add_attachment(file_data,
-                           maintype="video",
-                           subtype="mp4",
-                           filename=video_file)
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+            smtp.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
+            smtp.send_message(msg)
+        print("📧 Email sent successfully!", flush=True)
+    except Exception as e:
+        print("❌ Email error:", e)
+        traceback.print_exc()
 
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
-        smtp.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
-        smtp.send_message(msg)
+# ------------------ MAIN LOOP ------------------
+USER_EMAIL = sys.argv[1] if len(sys.argv) > 1 else None
 
-    print("📧 Email + video evidence sent successfully!", flush=True)
+history = deque(maxlen=MAX_HISTORY)
+consecutive = 0
 
-def send_quick_location_email(to_email, location_text):
-
-    if to_email is None or to_email == "null":
-        print("⚠️ No valid email address. Skipping quick alert.", flush=True)
-        return
-
-    msg = EmailMessage()
-    msg['Subject'] = "⚠️ Scream Detected - Quick Location Alert"
-    msg['From'] = EMAIL_ADDRESS
-    msg['To'] = to_email
-
-    timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
-    msg.set_content(f"""
-⚠️ SCREAM DETECTED!
-
-Time: {timestamp}
-
-Location:
-{location_text}
-
-Google Maps Link:
-{GOOGLE_MAPS_LINK}
-
-*Video evidence will be sent once user voice is verified.*
-""")
-
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
-        smtp.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
-        smtp.send_message(msg)
-
-    print("📧 Quick location email sent successfully!", flush=True)
-
-
-# ============ MAIN LOOP =================
-
-print("🎙️ Listening for scream... (Press Ctrl+C to stop)", flush=True)
+print("🎧 Listening for scream...", flush=True)
 
 while True:
     try:
-        # Record audio
-        audio = sd.rec(int(DURATION * SAMPLE_RATE),
-                       samplerate=SAMPLE_RATE,
-                       channels=1)
+        audio = sd.rec(int(DURATION * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1)
         sd.wait()
 
         audio = audio.flatten()
+        level = int(np.max(np.abs(audio)) * 100)
+        print("LEVEL =", level, flush=True)
 
-        # Calculate audio level
-        audio_level = np.max(np.abs(audio)) * 100
-        print(f"LEVEL: {int(audio_level)}", flush=True)
+        # IGNORE QUIET INPUT
+        if level < MIC_SENSITIVITY_THRESHOLD:
+            print("🎤 Too quiet → skipped.", flush=True)
+            history.append((0, 0.0))
+            consecutive = 0
+            continue
 
-        # Predict
-        result = predict_scream(audio, SAMPLE_RATE)
+        label, conf = predict_scream_cnn(audio, SAMPLE_RATE)
+        history.append((label, conf))
 
-        # Print for Java UI
-        print(result, flush=True)
+        # Count only recent consecutive screams
+        consecutive = 0
+        for l, c in reversed(history):
+            if l == 1:
+                consecutive += 1
+            else:
+                break
 
-        # If scream detected → ACTION
-        if result == "Scream":
-            print("🚨 Scream detected!", flush=True)
-            timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
-            print(f"🕒 Time: {timestamp}", flush=True)
-            print(f"📍 Location: {FIXED_LOCATION_TEXT}", flush=True)
+        avg_conf = np.mean([c for l, c in history if l == 1]) if any(l == 1 for l, c in history) else 0.0
+        print(f"Consecutive={consecutive}, AvgConf={avg_conf:.3f}", flush=True)
 
-            # Record 5-second video
+        if consecutive >= CONSECUTIVE_REQUIRED and avg_conf >= CONF_THRESHOLD:
+            print("🚨 SCREAM CONFIRMED!", flush=True)
+            print("📍 Location:", FIXED_LOCATION_TEXT, flush=True)
+
             video_file = record_video("evidence.mp4", 5)
-
-            # Send alert email
             send_email(video_file, FIXED_LOCATION_TEXT, USER_EMAIL)
 
-            # Continue listening immediately without stopping
-            print("💡 Continuing real-time audio monitoring...", flush=True)
+            history.clear()
+            consecutive = 0
+            print("💡 Monitoring continues...\n", flush=True)
 
         else:
-            print("✅ No danger detected", flush=True)
+            print("✅ No scream detected", flush=True)
 
     except KeyboardInterrupt:
-        print("🛑 Stopped by user", flush=True)
+        print("🛑 Stopped.")
         break
-
     except Exception as e:
-        print("❌ Error:", str(e), flush=True)
+        print("❌ Error:", e)
+        traceback.print_exc()
