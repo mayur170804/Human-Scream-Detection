@@ -17,6 +17,7 @@ EMAIL_PASSWORD = "wfwh mpmt togt nhst"
 
 FIXED_LOCATION_TEXT = "Uttarahalli Main Rd, 5th Stage, Rajarajeshwari Nagar, Bengaluru"
 GOOGLE_MAPS_LINK = "https://www.google.com/maps/search/?api=1&query=Uttarahalli"
+FLAG_PATH = "/Users/mayur/IdeaProjects/backup/"
 
 # AUDIO SETTINGS
 DURATION = 2
@@ -134,6 +135,8 @@ def send_email(video_file, location, to_email):
     print(f"📧 Preparing to send email to: {to_email}", flush=True)
 
     msg = EmailMessage()
+    msg["From"] = EMAIL_ADDRESS
+    msg["To"] = to_email
     # Quick alert (no video)
     if not video_file:
         msg["Subject"] = "🚨 Scream Detected - Location Alert"
@@ -186,6 +189,18 @@ print("🎧 Listening for scream...", flush=True)
 
 while True:
     try:
+        # Check if verification_success.flag exists for stage 2 email sending
+        if os.path.exists(FLAG_PATH + "verification_success.flag"):
+            print("✅ Verification success flag detected.", flush=True)
+            video_file = record_video(duration=5)
+            send_email(video_file, FIXED_LOCATION_TEXT, USER_EMAIL)
+            try:
+                os.remove(FLAG_PATH + "verification_success.flag")
+                print("🗑️ Removed verification_success.flag", flush=True)
+            except Exception as e:
+                print("❌ Error removing verification_success.flag:", e, flush=True)
+            print("💡 Monitoring continues...\n", flush=True)
+
         audio = sd.rec(int(DURATION * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1)
         sd.wait()
 
@@ -219,10 +234,10 @@ while True:
             print("📍 Sending QUICK LOCATION ALERT...", flush=True)
             send_email(None, FIXED_LOCATION_TEXT, USER_EMAIL)
 
-            print("🔐 Waiting for security verification from Java...", flush=True)
+            print("🔐 Waiting for security verification...", flush=True)
 
-            # Create flag file for Java
-            with open("verify_required.flag", "w") as f:
+            # Create flag file for verification required
+            with open(FLAG_PATH + "verify_required.flag", "w") as f:
                 f.write("1")
 
             history.clear()

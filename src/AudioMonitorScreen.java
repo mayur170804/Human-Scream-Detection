@@ -1,3 +1,4 @@
+    // Shared flag path between Java and Python
 import java.io.*;
 import javax.swing.*;
 import java.awt.*;
@@ -10,6 +11,8 @@ import java.nio.charset.StandardCharsets;
 import javax.sound.sampled.*;
 
 public class AudioMonitorScreen extends JFrame {
+
+    private static final String FLAG_PATH = "/Users/mayur/IdeaProjects/backup/";
 
     private Process recordProcess;
     private Thread readingThread;
@@ -176,24 +179,13 @@ public class AudioMonitorScreen extends JFrame {
                                         }
                                     }
                                     if (verificationResult) {
-                                        System.out.println("✅ Correct answer — sending video alert...");
-                                        // Now send video + location (full alert)
-                                        try {
-                                            ProcessBuilder pbVideo = new ProcessBuilder(
-                                                    "python",
-                                                    "send_video_alert.py",
-                                                    userEmail
-                                            );
-                                            pbVideo.redirectErrorStream(true);
-                                            pbVideo.start();
-                                        } catch (Exception ex) {
-                                            ex.printStackTrace();
-                                        }
+                                        System.out.println("✅ Correct answer — Python will send full video alert.");
+                                        // Let Python handle video alert and email sending after verification
                                         SwingUtilities.invokeLater(() -> {
-                                            statusLabel.setText("Status: Video alert sent.");
+                                            statusLabel.setText("Status: Awaiting verification and alert sent by Python.");
                                             JOptionPane.showMessageDialog(
                                                     AudioMonitorScreen.this,
-                                                    "✅ Security answer correct. Video alert sent."
+                                                    "✅ Security answer correct. Video + location alert will be sent by Python."
                                             );
                                         });
                                     } else {
@@ -399,6 +391,10 @@ public class AudioMonitorScreen extends JFrame {
             boolean recorded = recordVerificationAudio();
             if (!recorded) return false;
 
+            // Create the verification flag for Python to recognize verification is required
+            File verifyRequiredFlag = new File(FLAG_PATH + "verify_required.flag");
+            verifyRequiredFlag.createNewFile();
+
             // Convert recorded audio to text
             String spokenAnswer = convertSpeechToText("verify_voice.wav");
             System.out.println("Spoken answer: " + spokenAnswer);
@@ -411,6 +407,12 @@ public class AudioMonitorScreen extends JFrame {
             System.out.println("Normalized spoken: " + normSpoken);
             System.out.println("Normalized stored: " + normStored);
             System.out.println("Fuzzy match: " + match);
+
+            // If verification was successful, write the success flag (for Python)
+            if (match) {
+                File verificationSuccessFlag = new File(FLAG_PATH + "verification_success.flag");
+                verificationSuccessFlag.createNewFile();
+            }
             return match;
 
         } catch (Exception ex) {
