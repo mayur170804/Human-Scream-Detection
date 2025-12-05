@@ -1,3 +1,4 @@
+    // Shared flag path between Java and Python
 import java.io.*;
 import javax.swing.*;
 import java.awt.*;
@@ -7,8 +8,11 @@ import java.awt.event.WindowEvent;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import javax.sound.sampled.*;
 
 public class AudioMonitorScreen extends JFrame {
+
+    private static final String FLAG_PATH = "/Users/mayur/IdeaProjects/backup/";
 
     private Process recordProcess;
     private Thread readingThread;
@@ -22,6 +26,9 @@ public class AudioMonitorScreen extends JFrame {
     private boolean isVerifying = false;
 
     private String userEmail = null;
+    private String username = null;
+    private String storedAnswer = null;
+    private String storedQuestion = null;
 
     private static final String FIXED_LOCATION_NAME =
             "Uttarahalli Main Rd, 5th Stage, Rajarajeshwari Nagar, Bengaluru, Karnataka 560098";
@@ -37,13 +44,17 @@ public class AudioMonitorScreen extends JFrame {
 
         // Load user from session file
         try (BufferedReader br = new BufferedReader(new FileReader("session.txt"))) {
-            String username = br.readLine();
+            username = br.readLine();
             if (username != null && !username.equalsIgnoreCase("false")) {
                 userEmail = DatabaseManager.getUserEmail(username.trim());
+                storedAnswer = DatabaseManager.getSecurityAnswer(username.trim());
+                storedQuestion = DatabaseManager.getSecurityQuestion(username.trim());
                 System.out.println("📧 Alert email loaded for user: " + userEmail);
+                System.out.println("🔒 Security question: " + storedQuestion);
+                System.out.println("🔑 Security answer: " + storedAnswer);
             }
         } catch (Exception ex) {
-            System.out.println("⚠️ Could not load user email: " + ex.getMessage());
+            System.out.println("⚠️ Could not load user info: " + ex.getMessage());
         }
 
         // When window closes
@@ -136,42 +147,63 @@ public class AudioMonitorScreen extends JFrame {
                             final String lineCopy = outputLine.trim();
 
                             // 🔴 SCREAM DETECTED
-                            if ((lineCopy.contains("🚨 Scream detected") || lineCopy.equalsIgnoreCase("Scream"))
+                            if ((lineCopy.contains("🚨 SCREAM CONFIRMED!") || lineCopy.equalsIgnoreCase("Scream"))
                                     && !isVerifying) {
-
+                                isVerifying = true;
+                                // Stage 1: Immediately update dashboard and show/send location
                                 SwingUtilities.invokeLater(() -> {
-                                    isVerifying = true;
-
                                     predictionLabel.setForeground(Color.RED);
-                                    predictionLabel.setText("Prediction: Scream");
-
-                                    if (userEmail != null) {
-                                        String question = DatabaseManager.getSecurityQuestion(userEmail);
-                                        String correctAnswer = DatabaseManager.getSecurityAnswer(userEmail);
-
-                                        boolean verified = verifySecurityQuestion(question, correctAnswer);
-
-                                        if (verified) {
-                                            System.out.println("✅ User verified successfully in Java UI");
-                                            openMapButton.setEnabled(true);
-                                            zoneLabel.setText("Zone: 🔴 RED ZONE");
-                                            zoneLabel.setForeground(Color.RED);
-                                        } else {
-                                            System.out.println("❌ User verification failed in Java UI");
-                                            predictionLabel.setForeground(new Color(0, 128, 0));
-                                            predictionLabel.setText("Prediction: Non-Scream");
-                                            zoneLabel.setText("Zone: 🟢 NORMAL ZONE");
-                                            zoneLabel.setForeground(Color.BLACK);
-
-                                            JOptionPane.showMessageDialog(
-                                                    AudioMonitorScreen.this,
-                                                    "❌ Security verification failed. Alert not sent."
-                                            );
+                                    predictionLabel.setText("Prediction: Scream detected");
+                                    locationLabel.setText("📍 Location: " + FIXED_LOCATION_NAME);
+                                    openMapButton.setEnabled(true);
+                                    zoneLabel.setText("Zone: 🔴 RED ZONE");
+                                    zoneLabel.setForeground(Color.RED);
+                                    statusLabel.setText("Status: Scream detected! Awaiting verification...");
+                                });
+                                // Stage 2: Prompt user with security question and verify spoken answer (blocking)
+                                new Thread(() -> {
+                                    boolean verificationResult = false;
+                                    if (username != null && storedAnswer != null) {
+                                        try {
+                                            verificationResult = verifySpokenAnswer();
+                                        } catch (Exception ex) {
+                                            ex.printStackTrace();
+                                            final String errMsg = ex.getMessage();
+                                            SwingUtilities.invokeLater(() -> {
+                                                statusLabel.setText("Status: Verification error.");
+                                                JOptionPane.showMessageDialog(
+                                                        AudioMonitorScreen.this,
+                                                        "❌ Error during verification: " + errMsg
+                                                );
+                                            });
                                         }
                                     }
-
+                                    if (verificationResult) {
+                                        System.out.println("✅ Correct answer — Python will send full video alert.");
+                                        // Let Python handle video alert and email sending after verification
+                                        SwingUtilities.invokeLater(() -> {
+                                            statusLabel.setText("Status: Awaiting verification and alert sent by Python.");
+                                            JOptionPane.showMessageDialog(
+                                                    AudioMonitorScreen.this,
+                                                    "✅ Security answer correct. Video + location alert will be sent by Python."
+                                            );
+                                        });
+                                    } else {
+                                        System.out.println("❌ Incorrect answer — no video alert sent.");
+                                        SwingUtilities.invokeLater(() -> {
+                                            predictionLabel.setForeground(new Color(0, 128, 0));
+                                            predictionLabel.setText("Prediction: Scream verification failed");
+                                            zoneLabel.setText("Zone: 🟠 VERIFICATION FAILED");
+                                            zoneLabel.setForeground(new Color(255, 140, 0));
+                                            statusLabel.setText("Status: Verification failed. No video sent.");
+                                            JOptionPane.showMessageDialog(
+                                                    AudioMonitorScreen.this,
+                                                    "❌ Security answer mismatch. No video alert sent."
+                                            );
+                                        });
+                                    }
                                     isVerifying = false;
-                                });
+                                }).start();
                             }
 
                             // 📍 LOCATION
@@ -286,18 +318,143 @@ public class AudioMonitorScreen extends JFrame {
         return button;
     }
 
-    public boolean verifySecurityQuestion(String question, String correctAnswer) {
+    private boolean recordVerificationAudio() {
+        try {
+            AudioFormat format = new AudioFormat(16000, 16, 1, true, false);
+            DataLine.Info info = new DataLine.Info(TargetDataLine.class, format);
 
-        String userAnswer = JOptionPane.showInputDialog(
-                this,
-                "Security Question:\n" + question,
-                "Verify User",
-                JOptionPane.QUESTION_MESSAGE
-        );
+            if (!AudioSystem.isLineSupported(info)) {
+                JOptionPane.showMessageDialog(this, "Microphone not supported.");
+                return false;
+            }
 
-        if (userAnswer == null) return false;
-        return userAnswer.trim().equalsIgnoreCase(correctAnswer.trim());
+            // Display the stored security question before recording, and wait for user to click OK
+            String questionMsg = "🔒 Security Question:\n" + (storedQuestion != null ? storedQuestion : "N/A") +
+                    "\n\n🎤 Please speak your security answer after clicking OK. Recording will be for 5 seconds.";
+            try {
+                // Ensure dialog is shown on EDT and blocks until user clicks OK
+                SwingUtilities.invokeAndWait(() -> JOptionPane.showMessageDialog(this, questionMsg));
+            } catch (Exception e) {
+                e.printStackTrace();
+                JOptionPane.showMessageDialog(this, "❌ Error showing security question dialog: " + e.getMessage());
+                return false;
+            }
+
+            TargetDataLine mic = (TargetDataLine) AudioSystem.getLine(info);
+            mic.open(format);
+            mic.start();
+
+            File wavFile = new File("verify_voice.wav");
+            AudioInputStream audioStream = new AudioInputStream(mic);
+
+            // Record synchronously for 5 seconds
+            int recordTimeMs = 5000;
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            long end = System.currentTimeMillis() + recordTimeMs;
+            try {
+                while (System.currentTimeMillis() < end) {
+                    int numBytes = audioStream.read(buffer, 0, buffer.length);
+                    if (numBytes > 0) {
+                        baos.write(buffer, 0, numBytes);
+                    }
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
+                JOptionPane.showMessageDialog(this, "❌ Error during audio recording: " + e.getMessage());
+                mic.stop();
+                mic.close();
+                return false;
+            }
+            mic.stop();
+            mic.close();
+            // Write recorded bytes to WAV file
+            try (ByteArrayInputStream bais = new ByteArrayInputStream(baos.toByteArray())) {
+                AudioInputStream ais = new AudioInputStream(bais, format, baos.size() / format.getFrameSize());
+                AudioSystem.write(ais, AudioFileFormat.Type.WAVE, wavFile);
+            }
+            return true;
+        } catch (Exception ex) {
+            ex.printStackTrace();
+            JOptionPane.showMessageDialog(this, "❌ Error during audio verification: " + ex.getMessage());
+            return false;
+        }
     }
+
+    private boolean verifySpokenAnswer() {
+        try {
+            if (storedAnswer == null) {
+                JOptionPane.showMessageDialog(this, "❌ No stored security answer. Cannot verify.");
+                return false;
+            }
+
+            boolean recorded = recordVerificationAudio();
+            if (!recorded) return false;
+
+            // Create the verification flag for Python to recognize verification is required
+            File verifyRequiredFlag = new File(FLAG_PATH + "verify_required.flag");
+            verifyRequiredFlag.createNewFile();
+
+            // Convert recorded audio to text
+            String spokenAnswer = convertSpeechToText("verify_voice.wav");
+            System.out.println("Spoken answer: " + spokenAnswer);
+
+            // Use normalized and fuzzy matching
+            String normSpoken = normalize(spokenAnswer.trim());
+            String normStored = normalize(storedAnswer.trim());
+            // Allow fuzzy match: spoken answer contains stored answer
+            boolean match = normSpoken.contains(normStored) || normStored.contains(normSpoken);
+            System.out.println("Normalized spoken: " + normSpoken);
+            System.out.println("Normalized stored: " + normStored);
+            System.out.println("Fuzzy match: " + match);
+
+            // If verification was successful, write the success flag (for Python)
+            if (match) {
+                File verificationSuccessFlag = new File(FLAG_PATH + "verification_success.flag");
+                verificationSuccessFlag.createNewFile();
+            }
+            return match;
+
+        } catch (Exception ex) {
+            ex.printStackTrace();
+            return false;
+        }
+    }
+
+    // Helper to normalize text: remove non-alphanumeric and lowercase
+    private String normalize(String text) {
+        if (text == null) return "";
+        return text.replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
+    }
+
+    // Speech-to-text conversion using Whisper (calls external Python script)
+    private String convertSpeechToText(String audioFilePath) {
+        try {
+            ProcessBuilder pb = new ProcessBuilder(
+                    "python",
+                    "speech_to_text.py",
+                    audioFilePath
+            );
+            pb.redirectErrorStream(true);
+            Process process = pb.start();
+
+            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line).append(" ");
+            }
+
+            process.waitFor();
+            return sb.toString().trim();
+
+        } catch (Exception e) {
+            e.printStackTrace();
+            JOptionPane.showMessageDialog(this, "❌ Error in speech-to-text: " + e.getMessage());
+            return "";
+        }
+    }
+
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(AudioMonitorScreen::new);

@@ -38,7 +38,8 @@ public class DatabaseManager {
                 password TEXT NOT NULL,
                 email TEXT NOT NULL,
                 security_question TEXT NOT NULL,
-                security_answer TEXT NOT NULL
+                security_answer TEXT NOT NULL,
+                voice_embedding TEXT
             );
         """;
 
@@ -70,8 +71,8 @@ public class DatabaseManager {
     }
 
     // Add a new user
-    public static boolean addUser(String username, String hashedPassword, String email, String securityQuestion, String securityAnswer) {
-        String sql = "INSERT INTO users (username, password, email, security_question, security_answer) VALUES (?, ?, ?, ?, ?)";
+    public static boolean addUser(String username, String hashedPassword, String email, String securityQuestion, String securityAnswer, String voiceEmbedding) {
+        String sql = "INSERT INTO users (username, password, email, security_question, security_answer, voice_embedding) VALUES (?, ?, ?, ?, ?, ?)";
         try (Connection conn = getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
 
@@ -80,11 +81,29 @@ public class DatabaseManager {
             stmt.setString(3, email);
             stmt.setString(4, securityQuestion);
             stmt.setString(5, securityAnswer);
+            stmt.setString(6, voiceEmbedding);
             stmt.executeUpdate();
             return true;
 
         } catch (SQLException e) {
             System.err.println("❌ Error adding user: " + e.getMessage());
+            return false;
+        }
+    }
+
+    // Update voice embedding for an existing user
+    public static boolean updateVoiceEmbedding(String username, String voiceEmbedding) {
+        String sql = "UPDATE users SET voice_embedding = ? WHERE username = ?";
+        try (Connection conn = getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+
+            stmt.setString(1, voiceEmbedding);
+            stmt.setString(2, username);
+            int rows = stmt.executeUpdate();
+            return rows > 0;
+
+        } catch (SQLException e) {
+            System.err.println("❌ Error updating voice embedding: " + e.getMessage());
             return false;
         }
     }
@@ -162,6 +181,23 @@ public class DatabaseManager {
             System.err.println("❌ Error fetching security answer: " + e.getMessage());
         }
         return answer;
+    }
+
+    public static String getVoiceEmbedding(String username) {
+        String sql = "SELECT voice_embedding FROM users WHERE username = ?";
+        try (Connection conn = getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+
+            stmt.setString(1, username);
+            ResultSet rs = stmt.executeQuery();
+            if (rs.next()) {
+                return rs.getString("voice_embedding");
+            }
+
+        } catch (SQLException e) {
+            System.err.println("❌ Error fetching voice embedding: " + e.getMessage());
+        }
+        return null;
     }
 
     // Delete a user (optional)
