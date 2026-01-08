@@ -1,4 +1,3 @@
-    // Shared flag path between Java and Python
 import java.io.*;
 import javax.swing.*;
 import java.awt.*;
@@ -24,6 +23,8 @@ public class AudioMonitorScreen extends JFrame {
 
     private boolean isManualLogout = false;
     private boolean isVerifying = false;
+    private int sameLocationCount = 0;
+    private static final int RED_ZONE_THRESHOLD = 2;
 
     private String userEmail = null;
     private String username = null;
@@ -31,9 +32,9 @@ public class AudioMonitorScreen extends JFrame {
     private String storedQuestion = null;
 
     private static final String FIXED_LOCATION_NAME =
-            "Uttarahalli Main Rd, 5th Stage, Rajarajeshwari Nagar, Bengaluru, Karnataka 560098";
+            "WG29+R4F, Channasandra, Srinivaspura, Bengaluru, Karnataka 560098";
     private static final String FIXED_MAP_QUERY =
-            "Uttarahalli Main Road, 5th Stage, Rajarajeshwari Nagar, Bengaluru";
+            "WG29+R4F, Channasandra, Srinivaspura, Bengaluru, Karnataka 560098";
 
     public AudioMonitorScreen() {
 
@@ -134,6 +135,7 @@ public class AudioMonitorScreen extends JFrame {
                     zoneLabel.setText("Zone: N/A");
                     zoneLabel.setForeground(Color.DARK_GRAY);
                     openMapButton.setEnabled(false);
+                    sameLocationCount = 0;
                 });
 
                 readingThread = new Thread(() -> {
@@ -156,8 +158,14 @@ public class AudioMonitorScreen extends JFrame {
                                     predictionLabel.setText("Prediction: Scream detected");
                                     locationLabel.setText("📍 Location: " + FIXED_LOCATION_NAME);
                                     openMapButton.setEnabled(true);
-                                    zoneLabel.setText("Zone: 🔴 RED ZONE");
-                                    zoneLabel.setForeground(Color.RED);
+                                    sameLocationCount++;
+                                    if (sameLocationCount >= RED_ZONE_THRESHOLD) {
+                                        zoneLabel.setText("Zone: 🔴 RED ZONE (Repeated Incidents)");
+                                        zoneLabel.setForeground(Color.RED);
+                                    } else {
+                                        zoneLabel.setText("Zone: 🟠 INCIDENT DETECTED");
+                                        zoneLabel.setForeground(new Color(255, 140, 0));
+                                    }
                                     statusLabel.setText("Status: Scream detected! Awaiting verification...");
                                 });
                                 // Stage 2: Prompt user with security question and verify spoken answer (blocking)
@@ -255,6 +263,7 @@ public class AudioMonitorScreen extends JFrame {
 
                     title.setText("🎧 Audio Recognition Dashboard");
                     statusLabel.setText("Status: Stopped");
+                    sameLocationCount = 0;
 
                     JOptionPane.showMessageDialog(this, "🛑 Recognition stopped.");
                 }
@@ -395,25 +404,19 @@ public class AudioMonitorScreen extends JFrame {
             File verifyRequiredFlag = new File(FLAG_PATH + "verify_required.flag");
             verifyRequiredFlag.createNewFile();
 
-            // Convert recorded audio to text
-            String spokenAnswer = convertSpeechToText("verify_voice.wav");
-            System.out.println("Spoken answer: " + spokenAnswer);
+            // Wait for Python to perform voice-embedding verification
+            // Python (verify_voice.py) will create verification_success.flag if verified
+            int waitMs = 0;
+            File verificationSuccessFlag = new File(FLAG_PATH + "verification_success.flag");
 
-            // Use normalized and fuzzy matching
-            String normSpoken = normalize(spokenAnswer.trim());
-            String normStored = normalize(storedAnswer.trim());
-            // Allow fuzzy match: spoken answer contains stored answer
-            boolean match = normSpoken.contains(normStored) || normStored.contains(normSpoken);
-            System.out.println("Normalized spoken: " + normSpoken);
-            System.out.println("Normalized stored: " + normStored);
-            System.out.println("Fuzzy match: " + match);
-
-            // If verification was successful, write the success flag (for Python)
-            if (match) {
-                File verificationSuccessFlag = new File(FLAG_PATH + "verification_success.flag");
-                verificationSuccessFlag.createNewFile();
+            while (waitMs < 15000) { // wait up to 15 seconds
+                if (verificationSuccessFlag.exists()) {
+                    return true;
+                }
+                Thread.sleep(500);
+                waitMs += 500;
             }
-            return match;
+            return false;
 
         } catch (Exception ex) {
             ex.printStackTrace();
@@ -421,39 +424,6 @@ public class AudioMonitorScreen extends JFrame {
         }
     }
 
-    // Helper to normalize text: remove non-alphanumeric and lowercase
-    private String normalize(String text) {
-        if (text == null) return "";
-        return text.replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
-    }
-
-    // Speech-to-text conversion using Whisper (calls external Python script)
-    private String convertSpeechToText(String audioFilePath) {
-        try {
-            ProcessBuilder pb = new ProcessBuilder(
-                    "python",
-                    "speech_to_text.py",
-                    audioFilePath
-            );
-            pb.redirectErrorStream(true);
-            Process process = pb.start();
-
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sb.append(line).append(" ");
-            }
-
-            process.waitFor();
-            return sb.toString().trim();
-
-        } catch (Exception e) {
-            e.printStackTrace();
-            JOptionPane.showMessageDialog(this, "❌ Error in speech-to-text: " + e.getMessage());
-            return "";
-        }
-    }
 
 
     public static void main(String[] args) {

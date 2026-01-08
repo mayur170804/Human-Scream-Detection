@@ -15,8 +15,8 @@ from email.message import EmailMessage
 EMAIL_ADDRESS = "mayur.s17084@gmail.com"
 EMAIL_PASSWORD = "wfwh mpmt togt nhst"
 
-FIXED_LOCATION_TEXT = "Uttarahalli Main Rd, 5th Stage, Rajarajeshwari Nagar, Bengaluru"
-GOOGLE_MAPS_LINK = "https://www.google.com/maps/search/?api=1&query=Uttarahalli"
+FIXED_LOCATION_TEXT = "WG29+R4F, Channasandra, Srinivaspura, Bengaluru, Karnataka 560098"
+GOOGLE_MAPS_LINK = "https://www.google.com/maps/search/?api=1&query=WG29%2BR4F%2C+Channasandra%2C+Srinivaspura%2C+Bengaluru%2C+Karnataka+560098"
 FLAG_PATH = "/Users/mayur/IdeaProjects/backup/"
 
 # AUDIO SETTINGS
@@ -24,8 +24,8 @@ DURATION = 2
 SAMPLE_RATE = 22050
 N_MFCC = 40
 
-MIC_SENSITIVITY_THRESHOLD = 18     # IGNORE if level < 18
-CONF_THRESHOLD = 0.60              # CNN probability ≥ 0.60
+MIC_SENSITIVITY_THRESHOLD = 7      # More sensitive mic threshold
+CONF_THRESHOLD = 0.55              # Slightly relaxed CNN confidence
 CONSECUTIVE_REQUIRED = 1           # 2 detections back-to-back
 MAX_HISTORY = 5
 
@@ -205,7 +205,12 @@ while True:
         sd.wait()
 
         audio = audio.flatten()
-        level = int(np.max(np.abs(audio)) * 100)
+
+        # 🔊 Increase microphone gain
+        audio = audio * 2.0
+
+        # 🔊 RMS-based loudness (more sensitive than peak)
+        level = int(np.sqrt(np.mean(audio**2)) * 1000)
         print("LEVEL =", level, flush=True)
 
         # IGNORE QUIET INPUT

@@ -13,8 +13,22 @@ def main():
     stored_embedding_json = sys.argv[1]
     audio_path = sys.argv[2]
 
-    stored_embedding = np.array(json.loads(stored_embedding_json))
-    stored_embedding = stored_embedding / np.linalg.norm(stored_embedding)
+    raw = json.loads(stored_embedding_json)
+
+    # Support single embedding or list of embeddings
+    if isinstance(raw[0], list):
+        stored_embeddings = [np.array(e) for e in raw]
+    else:
+        stored_embeddings = [np.array(raw)]
+
+    valid_embeddings = []
+    for emb in stored_embeddings:
+        if emb.size > 0 and np.linalg.norm(emb) >= 1e-6:
+            valid_embeddings.append(emb / np.linalg.norm(emb))
+
+    if not valid_embeddings:
+        print("FAILED")
+        sys.exit(0)
 
     classifier = EncoderClassifier.from_hparams(
         source="speechbrain/spkrec-ecapa-voxceleb",
@@ -36,13 +50,22 @@ def main():
 
     # Extract embedding
     embedding = classifier.encode_batch(signal).squeeze().numpy()
+
+    # ❌ Reject empty or invalid spoken embedding
+    if embedding.size == 0 or np.linalg.norm(embedding) < 1e-6:
+        print("FAILED")
+        sys.exit(0)
+
     embedding = embedding / np.linalg.norm(embedding)
 
-    distance = cosine(stored_embedding, embedding)
-    print(f"Cosine distance: {distance:.3f}")
+    # Compare against all stored embeddings and take minimum distance
+    distances = [cosine(emb, embedding) for emb in valid_embeddings]
+    min_distance = min(distances)
 
-    THRESHOLD = 0.4  # adjust based on testing
-    if distance < THRESHOLD:
+    print(f"Min cosine distance: {min_distance:.3f}")
+
+    THRESHOLD = 0.28  # stricter threshold to prevent false positives
+    if min_distance < THRESHOLD:
         print("VERIFIED")
     else:
         print("FAILED")

@@ -6,6 +6,7 @@ import java.io.*;
 import javax.sound.sampled.*;
 import com.sun.speech.freetts.Voice;
 import com.sun.speech.freetts.VoiceManager;
+import com.google.gson.Gson;
 
 public class RegisterScreen extends JFrame {
 
@@ -15,7 +16,7 @@ public class RegisterScreen extends JFrame {
     private JLabel strengthLabel;
     private JComboBox<String> securityQuestionCombo;
     private JTextField securityAnswerField;
-    private String generatedVoiceEmbedding = null;
+    private java.util.List<String> generatedVoiceEmbeddings = new java.util.ArrayList<>();
 
     public RegisterScreen() {
         setTitle("Register - Human Scream Detection");
@@ -114,57 +115,71 @@ public class RegisterScreen extends JFrame {
     }
 
     private void recordVoiceAndGenerateEmbedding(JTextField usernameField) {
-        speakText("Please hold your mic and speak your answer clearly.");
+        speakText("Please hold your mic and speak your answer clearly. You will be asked to speak three times.");
         JOptionPane.showMessageDialog(this, "🎤 Please hold your mic and speak your answer clearly.");
         try {
             AudioFormat format = new AudioFormat(16000, 16, 1, true, false);
             DataLine.Info info = new DataLine.Info(TargetDataLine.class, format);
+
             if (!AudioSystem.isLineSupported(info)) {
                 JOptionPane.showMessageDialog(this, "Microphone not supported.");
                 return;
             }
 
-            TargetDataLine microphone = (TargetDataLine) AudioSystem.getLine(info);
-            microphone.open(format);
-            microphone.start();
+            for (int i = 1; i <= 3; i++) {
 
-            File wavFile = new File("voice_answer.wav");
-            AudioInputStream audioStream = new AudioInputStream(microphone);
+                speakText("Recording voice sample " + i);
+                JOptionPane.showMessageDialog(this, "🎤 Recording voice sample " + i);
 
-            Thread recorderThread = new Thread(() -> {
-                try {
-                    AudioSystem.write(audioStream, AudioFileFormat.Type.WAVE, wavFile);
-                } catch (Exception ex) {
-                    ex.printStackTrace();
+                TargetDataLine microphone = (TargetDataLine) AudioSystem.getLine(info);
+                microphone.open(format);
+                microphone.start();
+
+                File wavFile = new File("voice_answer_" + i + ".wav");
+                AudioInputStream audioStream = new AudioInputStream(microphone);
+
+                Thread recorderThread = new Thread(() -> {
+                    try {
+                        AudioSystem.write(audioStream, AudioFileFormat.Type.WAVE, wavFile);
+                    } catch (Exception ex) {
+                        ex.printStackTrace();
+                    }
+                });
+                recorderThread.start();
+
+                Thread.sleep(3000);
+                microphone.stop();
+                microphone.close();
+                recorderThread.join();
+
+                ProcessBuilder pb = new ProcessBuilder(
+                    "python",
+                    "/Users/mayur/IdeaProjects/backup/generate_embedding.py",
+                    wavFile.getAbsolutePath()
+                );
+                pb.redirectErrorStream(true);
+
+                Process process = pb.start();
+                BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+                StringBuilder output = new StringBuilder();
+                String line;
+
+                while ((line = reader.readLine()) != null) {
+                    output.append(line);
                 }
-            });
-            recorderThread.start();
+                process.waitFor();
 
-            Thread.sleep(3000);
-            microphone.stop();
-            microphone.close();
-            recorderThread.join();
+                String embedding = output.toString().trim();
 
-            JOptionPane.showMessageDialog(this, "Voice answer saved successfully!");
-
-            ProcessBuilder pb = new ProcessBuilder("python", "/Users/mayur/IdeaProjects/backup/generate_embedding.py", "voice_answer.wav");
-            pb.redirectErrorStream(true);
-            Process process = pb.start();
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            StringBuilder output = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                output.append(line);
+                if (!embedding.isEmpty() && embedding.length() > 50) {
+                    generatedVoiceEmbeddings.add(embedding);
+                    System.out.println("Embedding " + i + " captured.");
+                } else {
+                    JOptionPane.showMessageDialog(this, "⚠️ Voice sample " + i + " was too weak. Try again.");
+                    i--; // retry same index
+                }
             }
-            process.waitFor();
-            generatedVoiceEmbedding = output.toString();
-            System.out.println("Generated Embedding: " + generatedVoiceEmbedding);
-            JOptionPane.showMessageDialog(this, "Voice embedding generated successfully!");
-
-            String username = usernameField.getText().trim();
-            if (generatedVoiceEmbedding != null && !username.isEmpty()) {
-                DatabaseManager.updateVoiceEmbedding(username, generatedVoiceEmbedding);
-            }
+            JOptionPane.showMessageDialog(this, "✅ Voice enrollment completed successfully!");
 
         } catch (Exception ex) {
             ex.printStackTrace();
@@ -205,8 +220,15 @@ public class RegisterScreen extends JFrame {
             return;
         }
 
+        if (generatedVoiceEmbeddings.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "⚠️ Please record your voice answer (3 samples required).");
+            return;
+        }
+
         String hashedPassword = PasswordUtils.hashPassword(password);
-        if (DatabaseManager.addUser(username, hashedPassword, email, securityQuestion, securityAnswer, generatedVoiceEmbedding)) {
+        String embeddingsJson = new Gson().toJson(generatedVoiceEmbeddings);
+
+        if (DatabaseManager.addUser(username, hashedPassword, email, securityQuestion, securityAnswer, embeddingsJson)) {
             JOptionPane.showMessageDialog(this, "✅ Registration successful. Please login.");
             dispose();
             new LoginScreen();
